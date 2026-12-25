@@ -1,0 +1,511 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:PCBooster;assembly=$ASSEMBLY$"
+        Title="PCBooster 電腦清理與效能工具" Width="1120" Height="760" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen" Background="#F3F5F7" Foreground="#1B2430"
+        FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="Show"/>
+    <SolidColorBrush x:Key="Ink" Color="#1B2430"/>
+    <SolidColorBrush x:Key="Muted" Color="#5B6672"/>
+    <SolidColorBrush x:Key="Rule" Color="#DDE2E8"/>
+    <SolidColorBrush x:Key="Accent" Color="#1F6FD0"/>
+    <SolidColorBrush x:Key="Good" Color="#1A7F4B"/>
+    <SolidColorBrush x:Key="Warn" Color="#9A5B00"/>
+
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#C5CCD4"/>
+      <Setter Property="Padding" Value="14,6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#1F6FD0"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#1F6FD0"/><Setter TargetName="B" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.8"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Background" Value="{StaticResource Accent}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="Small" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Padding" Value="10,3"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style x:Key="H1" TargetType="TextBlock"><Setter Property="FontSize" Value="24"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="H2" TargetType="TextBlock"><Setter Property="FontSize" Value="16"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="Sub" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="20"/></Style>
+    <Style x:Key="Big" TargetType="TextBlock"><Setter Property="FontSize" Value="30"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource Rule}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="6"/><Setter Property="Padding" Value="18,14"/>
+    </Style>
+    <Style x:Key="Tag" TargetType="Border">
+      <Setter Property="Background" Value="#E6F0FC"/><Setter Property="CornerRadius" Value="3"/><Setter Property="Padding" Value="6,1"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style TargetType="ComboBox"><Setter Property="Padding" Value="8,5"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+    <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style TargetType="RadioButton"><Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+
+    <Style x:Key="Meter" TargetType="ProgressBar">
+      <Setter Property="Height" Value="8"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Grid>
+              <Border x:Name="PART_Track" Background="#E3E7EB" CornerRadius="4"/>
+              <Border x:Name="PART_Indicator" Background="#257DE0" CornerRadius="4" HorizontalAlignment="Left"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="DataGrid">
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="HeadersVisibility" Value="Column"/><Setter Property="GridLinesVisibility" Value="Horizontal"/>
+      <Setter Property="HorizontalGridLinesBrush" Value="#EBEEF1"/><Setter Property="BorderBrush" Value="{StaticResource Rule}"/>
+      <Setter Property="Background" Value="White"/><Setter Property="RowBackground" Value="White"/>
+      <Setter Property="RowHeight" Value="38"/><Setter Property="CanUserResizeRows" Value="False"/><Setter Property="SelectionMode" Value="Single"/>
+      <Setter Property="CanUserReorderColumns" Value="False"/>
+    </Style>
+    <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Background" Value="#F8F9FB"/><Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="{StaticResource Rule}"/><Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+    <Style x:Key="HeadRight" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="HorizontalContentAlignment" Value="Right"/></Style>
+    <Style TargetType="DataGridCell">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DataGridCell">
+            <Border Background="{TemplateBinding Background}" Padding="10,0"><ContentPresenter VerticalAlignment="Center"/></Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#E6F0FC"/><Setter Property="Foreground" Value="{StaticResource Ink}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="Cell" TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
+    <Style x:Key="CellRight" TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/></Style>
+    <Style x:Key="CellMuted" TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="Foreground" Value="{StaticResource Muted}"/></Style>
+
+    <Style x:Key="Glyph" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/><Setter Property="FontSize" Value="16"/><Setter Property="Width" Value="28"/><Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="B" Background="Transparent" TextElement.Foreground="#C9D2DC" CornerRadius="5" Padding="14,10" Margin="10,1" Cursor="Hand">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Glyph}" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
+                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#263241"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="#34455A"/><Setter TargetName="B" Property="TextElement.Foreground" Value="White"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="Background" Value="#3F536B"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="16,0" Height="40">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="停止" Command="{Binding Cancel}" Visibility="{Binding CanStop, Converter={StaticResource Show}}"/>
+        <ProgressBar DockPanel.Dock="Left" Width="120" Height="6" Margin="0,0,12,0" IsIndeterminate="{Binding IsBusy}" Visibility="{Binding IsBusy, Converter={StaticResource Show}}"/>
+        <TextBlock Text="{Binding Status}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+    </Border>
+
+    <TabControl SelectedIndex="{Binding SelectedPage}" TabStripPlacement="Left" BorderThickness="0" Background="Transparent" Padding="0">
+      <TabControl.Template>
+        <ControlTemplate TargetType="TabControl">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="196"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Background="#1B2430">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="PCBooster" Foreground="White" FontSize="19" FontWeight="SemiBold" Margin="24,22,0,18"/>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding Version}" Foreground="#93A1B0" FontSize="12" Margin="24,0,0,14"/>
+                <TabPanel IsItemsHost="True" VerticalAlignment="Top"/>
+              </DockPanel>
+            </Border>
+            <ContentPresenter Grid.Column="1" ContentSource="SelectedContent"/>
+          </Grid>
+        </ControlTemplate>
+      </TabControl.Template>
+
+      <!-- 總覽 -->
+      <TabItem Header="總覽" Tag="&#xE9D9;" AutomationProperties.Name="總覽">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <Grid Margin="28,24,28,24">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,18">
+              <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="掃描可清理的檔案" Padding="18,9" Command="{Binding GoClean}" VerticalAlignment="Center"/>
+              <StackPanel><TextBlock Style="{StaticResource H1}" Text="總覽"/><TextBlock Style="{StaticResource Sub}" Margin="0,4,16,0" Text="{Binding Summary}"/></StackPanel>
+            </DockPanel>
+            <Border Grid.Row="1" Style="{StaticResource Card}">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource H2}" Text="CPU 使用率"/>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Big}" Text="{Binding CpuText, FallbackValue=—, TargetNullValue=—}"/>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="{Binding CpuDetail}" MinHeight="20"/>
+                <l:HistoryChart Height="132" Margin="0,8,0,0" Values="{Binding CpuHistory}" AutomationProperties.Name="CPU 最近兩分鐘使用率"/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource Card}">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource H2}" Text="GPU 使用率"/>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Big}" Text="{Binding GpuText, FallbackValue=—, TargetNullValue=—}"/>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="{Binding GpuDetail}" MinHeight="20"/>
+                <l:HistoryChart Height="132" Margin="0,8,0,0" Values="{Binding GpuHistory}" AutomationProperties.Name="GPU 最近兩分鐘使用率"/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,16,0,0">
+              <StackPanel>
+                <DockPanel><TextBlock DockPanel.Dock="Right" Style="{StaticResource H2}" Text="{Binding MemoryText}"/><TextBlock Style="{StaticResource H2}" Text="記憶體"/></DockPanel>
+                <ProgressBar Style="{StaticResource Meter}" Margin="0,10,0,6" Maximum="100" Value="{Binding MemoryPercent, Mode=OneWay}" AutomationProperties.Name="記憶體使用率"/>
+                <TextBlock Style="{StaticResource Sub}" Text="{Binding MemoryDetail}"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Card}" Margin="0,16,0,0">
+              <StackPanel>
+                <DockPanel><TextBlock DockPanel.Dock="Right" Style="{StaticResource H2}" Text="{Binding DiskText}"/><TextBlock Style="{StaticResource H2}" Text="系統磁碟"/></DockPanel>
+                <ProgressBar Style="{StaticResource Meter}" Margin="0,10,0,6" Maximum="100" Value="{Binding DiskPercent, Mode=OneWay}" AutomationProperties.Name="系統磁碟使用率"/>
+                <TextBlock Style="{StaticResource Sub}" Text="{Binding DiskDetail}"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,16,0,0">
+              <StackPanel>
+                <TextBlock Style="{StaticResource H2}" Text="可以改善的地方" Margin="0,0,0,6"/>
+                <TextBlock Style="{StaticResource Sub}" Text="目前沒有發現需要調整的地方。" Visibility="{Binding NoAdvice, Converter={StaticResource Show}}"/>
+                <ItemsControl ItemsSource="{Binding AdviceList}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <DockPanel Margin="0,7">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="12,0,0,0" Content="前往" CommandParameter="{Binding Page}"
+                                Command="{Binding DataContext.GoPage, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Visibility="{Binding HasPage, Converter={StaticResource Show}}"/>
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Label}" FontWeight="SemiBold" FontSize="13" Width="64" Margin="0,1,0,0">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                              <Style.Triggers><DataTrigger Binding="{Binding Important}" Value="True"><Setter Property="Foreground" Value="{StaticResource Warn}"/></DataTrigger></Style.Triggers></Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="20" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="3" Grid.Column="2" Style="{StaticResource Card}" Margin="0,16,0,0">
+              <StackPanel>
+                <DockPanel Margin="0,0,0,6">
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="查看全部" Command="{Binding GoPage}" CommandParameter="4"/>
+                  <TextBlock Style="{StaticResource H2}" Text="目前最耗 CPU 的程式"/>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding TopProcesses}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <DockPanel Margin="0,5">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding MemoryText}" Width="80" TextAlignment="Right" Foreground="{StaticResource Muted}"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding CpuText}" Width="64" TextAlignment="Right"/>
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- 垃圾清理 -->
+      <TabItem Header="垃圾清理" Tag="&#xEA99;" AutomationProperties.Name="垃圾清理">
+        <DockPanel Margin="28,24,28,20">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <TextBlock Style="{StaticResource H1}" Text="垃圾清理"/>
+            <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="依類別勾選要清理的內容。清理可以釋放磁碟空間；Windows 更新殘留等系統檔案請到「系統維護」處理。"/>
+          </StackPanel>
+          <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0,14,0,0">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="清理紀錄" Command="{Binding OpenLogs}" Margin="0,0,10,0"/>
+                <Button Content="掃描" Command="{Binding Scan}" MinWidth="84" Margin="0,0,10,0"/>
+                <Button Style="{StaticResource Primary}" Content="清理勾選項目" Command="{Binding Clean}"/>
+              </StackPanel>
+              <TextBlock Text="{Binding CleanTotal}" VerticalAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,16,0"/>
+            </DockPanel>
+          </Border>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+            <TextBlock Text="暫存檔只清理" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <ComboBox Width="130" ItemsSource="{Binding AgeChoices}" SelectedItem="{Binding Age}" AutomationProperties.Name="暫存檔保留天數"/>
+            <TextBlock Text="沒有更動的項目（變更後請重新掃描）" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
+          </StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding CleanGroups}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Card}" Margin="0,0,0,10" Padding="18,12">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource H2}" Text="{Binding SizeText}"/>
+                        <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding Enabled}" AutomationProperties.Name="{Binding Name}"><TextBlock Style="{StaticResource H2}" Text="{Binding Name}" Margin="4,0,0,0"/></CheckBox>
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Items}" Margin="24,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <DockPanel Margin="0,7">
+                              <StackPanel DockPanel.Dock="Right" Margin="16,0,0,0" Width="200">
+                                <TextBlock Text="{Binding SizeText}" TextAlignment="Right"/>
+                                <TextBlock Text="{Binding Note}" TextAlignment="Right" TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource Warn}" Visibility="{Binding HasNote, Converter={StaticResource Show}}"/>
+                              </StackPanel>
+                              <CheckBox IsChecked="{Binding Selected}" IsEnabled="{Binding Enabled}" VerticalAlignment="Top" Margin="0,2,0,0" AutomationProperties.Name="{Binding Name}"/>
+                              <StackPanel Margin="8,0,0,0">
+                                <TextBlock Text="{Binding Name}"/>
+                                <TextBlock Style="{StaticResource Sub}" FontSize="13" Text="{Binding Description}"/>
+                              </StackPanel>
+                            </DockPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 效能調整 -->
+      <TabItem Header="效能調整" Tag="&#xEC4A;" AutomationProperties.Name="效能調整">
+        <DockPanel Margin="28,24,28,20">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+              <Button Content="全部還原" Command="{Binding RestoreAll}" Margin="0,0,10,0"/>
+              <Button Style="{StaticResource Primary}" Content="套用建議項目" Command="{Binding ApplyRecommended}"/>
+            </StackPanel>
+            <StackPanel><TextBlock Style="{StaticResource H1}" Text="效能調整"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="調整 CPU 與 GPU 相關設定。變更前會先記下原本的值，隨時可以還原。"/></StackPanel>
+          </DockPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Border Style="{StaticResource Card}" Padding="18,4">
+              <ItemsControl ItemsSource="{Binding Tweaks}" AlternationCount="100">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border x:Name="Row" BorderBrush="#EBEEF1" BorderThickness="0,1,0,0" Padding="0,13">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="172"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel>
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                            <Border Style="{StaticResource Tag}" Visibility="{Binding Recommended, Converter={StaticResource Show}}"><TextBlock Text="建議" FontSize="12" Foreground="#174F96"/></Border>
+                          </StackPanel>
+                          <TextBlock Style="{StaticResource Sub}" FontSize="13" Margin="0,3,0,0" Text="{Binding Description}"/>
+                          <TextBlock FontSize="13" Margin="0,2,0,0" Foreground="{StaticResource Warn}" Text="{Binding Requirement}" Visibility="{Binding HasRequirement, Converter={StaticResource Show}}"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{Binding StateText}" TextWrapping="Wrap" Margin="20,0,12,0" VerticalAlignment="Center">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                              <Style.Triggers><DataTrigger Binding="{Binding On}" Value="True"><Setter Property="Foreground" Value="{StaticResource Good}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger></Style.Triggers></Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                          <Button Style="{StaticResource Small}" Content="套用" Command="{Binding Apply}" IsEnabled="{Binding CanApply}" Margin="0,0,6,0"/>
+                          <Button Style="{StaticResource Small}" Content="還原" Command="{Binding Restore}" IsEnabled="{Binding CanRestore}" Margin="0,0,6,0"/>
+                          <Button Style="{StaticResource Small}" Content="Windows 設定" Command="{Binding Settings}"/>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                    <DataTemplate.Triggers>
+                      <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ContentPresenter}, Path=(ItemsControl.AlternationIndex)}" Value="0"><Setter TargetName="Row" Property="BorderThickness" Value="0"/></DataTrigger>
+                    </DataTemplate.Triggers>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Border>
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 開機啟動 -->
+      <TabItem Header="開機啟動" Tag="&#xE7E8;" AutomationProperties.Name="開機啟動">
+        <DockPanel Margin="28,24,28,20">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <Button DockPanel.Dock="Right" Content="重新整理" Command="{Binding ReloadStartup}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            <StackPanel><TextBlock Style="{StaticResource H1}" Text="開機啟動"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="停用不需要的程式，開機更快，背景負擔也更少。停用不會移除程式，隨時可以再啟用。"/></StackPanel>
+          </DockPanel>
+          <DataGrid ItemsSource="{Binding Startup}">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="名稱" Width="1.2*" Binding="{Binding Name}" ElementStyle="{StaticResource Cell}"/>
+              <DataGridTextColumn Header="發行者" Width="1.2*" Binding="{Binding Publisher}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTemplateColumn Header="啟動指令" Width="2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource CellMuted}" Text="{Binding Command}" ToolTip="{Binding Command}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+              <DataGridTextColumn Header="適用範圍" Width="120" Binding="{Binding Source}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTextColumn Header="狀態" Width="80" Binding="{Binding StateText}"/>
+              <DataGridTemplateColumn Header="" Width="112"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Style="{StaticResource Small}" Content="{Binding Action}" Command="{Binding Toggle}" IsEnabled="{Binding CanToggle}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 執行中程式 -->
+      <TabItem Header="執行中程式" Tag="&#xE7C4;" AutomationProperties.Name="執行中程式">
+        <DockPanel Margin="28,24,28,20">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+              <RadioButton GroupName="Sort" Content="依 CPU" IsChecked="{Binding SortByCpu}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+              <RadioButton GroupName="Sort" Content="依記憶體" IsChecked="{Binding SortByMemory}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+              <Button Content="重新排序" Command="{Binding ReloadProcesses}"/>
+            </StackPanel>
+            <StackPanel><TextBlock Style="{StaticResource H1}" Text="執行中程式"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="數值每兩秒更新，順序固定以免按錯。Windows 必要的程式不能結束。"/></StackPanel>
+          </DockPanel>
+          <DataGrid ItemsSource="{Binding Processes}" CanUserSortColumns="False">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="名稱" Width="*" Binding="{Binding Name}" ElementStyle="{StaticResource Cell}"/>
+              <DataGridTextColumn Header="數量" Width="90" Binding="{Binding Count, Mode=OneWay}" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource HeadRight}"/>
+              <DataGridTextColumn Header="CPU" Width="100" Binding="{Binding CpuText}" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource HeadRight}"/>
+              <DataGridTextColumn Header="記憶體" Width="120" Binding="{Binding MemoryText}" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource HeadRight}"/>
+              <DataGridTemplateColumn Header="" Width="110"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Style="{StaticResource Small}" Content="{Binding EndText}" Command="{Binding End}" IsEnabled="{Binding CanEnd}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 檔案分析 -->
+      <TabItem Header="檔案分析" Tag="&#xE8B7;" AutomationProperties.Name="檔案分析">
+        <DockPanel Margin="28,24,28,20">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <TextBlock Style="{StaticResource H1}" Text="檔案分析"/>
+            <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="找出佔空間的大型檔案，或內容完全相同的重複檔案。選取的檔案只會移到資源回收筒。找重複檔案時會略過 AppData、Program Files 等由程式管理的資料夾。"/>
+          </StackPanel>
+          <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <ComboBox Width="120" Margin="0,0,10,6" ItemsSource="{Binding ModeChoices}" SelectedItem="{Binding Mode}" AutomationProperties.Name="分析類型"/>
+            <ComboBox Width="230" Margin="0,0,10,6" ItemsSource="{Binding PlaceChoices}" SelectedItem="{Binding Place}" AutomationProperties.Name="掃描範圍"/>
+            <Button Content="選擇資料夾" Command="{Binding BrowseFolder}" Margin="0,0,10,6"/>
+            <ComboBox Width="130" Margin="0,0,10,6" ItemsSource="{Binding SizeChoices}" SelectedItem="{Binding MinSize}" AutomationProperties.Name="最小檔案大小"/>
+            <Button Style="{StaticResource Primary}" Content="掃描" Command="{Binding ScanFiles}" MinWidth="84" Margin="0,0,0,6"/>
+          </WrapPanel>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button Content="每組保留最舊的一份" Command="{Binding SelectDuplicates}" Margin="0,0,10,0"/>
+              <Button Content="移到資源回收筒" Command="{Binding RecycleFiles}"/>
+            </StackPanel>
+            <TextBlock Text="{Binding FileSummary}" VerticalAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,16,0"/>
+          </DockPanel>
+          <DataGrid ItemsSource="{Binding Files}">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="" Width="40"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Name}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+              <DataGridTextColumn Header="名稱" Width="1.4*" Binding="{Binding Name}" ElementStyle="{StaticResource Cell}"/>
+              <DataGridTextColumn Header="大小" Width="90" Binding="{Binding SizeText}" SortMemberPath="Size" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource HeadRight}"/>
+              <DataGridTextColumn Header="類型" Width="110" Binding="{Binding Kind}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTextColumn Header="修改日期" Width="110" Binding="{Binding Modified}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTextColumn Header="重複組別" Width="96" Binding="{Binding GroupText}" SortMemberPath="Group" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTemplateColumn Header="所在資料夾" Width="1.6*"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource CellMuted}" Text="{Binding Folder}" ToolTip="{Binding Folder}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="" Width="100"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Style="{StaticResource Small}" Content="開啟位置" Command="{Binding Reveal}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 軟體移除 -->
+      <TabItem Header="軟體移除" Tag="&#xE71D;" AutomationProperties.Name="軟體移除">
+        <DockPanel Margin="28,24,28,20">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <Button DockPanel.Dock="Right" Content="重新整理" Command="{Binding ReloadApps}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+            <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0" Orientation="Horizontal">
+              <TextBlock Text="搜尋" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox Width="180" Padding="6,5" Text="{Binding AppFilter, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="搜尋軟體"/>
+            </StackPanel>
+            <StackPanel><TextBlock Style="{StaticResource H1}" Text="軟體移除"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="移除用不到的軟體。會開啟該軟體自己的解除安裝程式。"/></StackPanel>
+          </DockPanel>
+          <DataGrid ItemsSource="{Binding AppsView}">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="名稱" Width="2*" Binding="{Binding Name}" ElementStyle="{StaticResource Cell}"/>
+              <DataGridTextColumn Header="發行者" Width="1.3*" Binding="{Binding Publisher}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTextColumn Header="版本" Width="130" Binding="{Binding Version}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTextColumn Header="安裝日期" Width="110" Binding="{Binding InstallDate}" ElementStyle="{StaticResource CellMuted}"/>
+              <DataGridTextColumn Header="大小" Width="96" Binding="{Binding SizeText}" SortMemberPath="SizeBytes" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource HeadRight}"/>
+              <DataGridTemplateColumn Header="" Width="84"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Style="{StaticResource Small}" Content="移除" Command="{Binding Remove}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 硬體資訊 -->
+      <TabItem Header="硬體資訊" Tag="&#xE950;" AutomationProperties.Name="硬體資訊">
+        <DockPanel Margin="28,24,28,20">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <Button DockPanel.Dock="Right" Content="複製全部資訊" Command="{Binding CopyHardware}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            <StackPanel><TextBlock Style="{StaticResource H1}" Text="硬體資訊"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="維修、升級或詢問問題時，可以複製這份清單。"/></StackPanel>
+          </DockPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding HardwareView}">
+              <ItemsControl.GroupStyle><GroupStyle><GroupStyle.HeaderTemplate><DataTemplate><TextBlock Style="{StaticResource H2}" Text="{Binding Name}" Margin="5,8,0,6"/></DataTemplate></GroupStyle.HeaderTemplate></GroupStyle></ItemsControl.GroupStyle>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="White" BorderBrush="{StaticResource Rule}" BorderThickness="1" Margin="0,0,0,-1" Padding="16,9">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <TextBlock Text="{Binding Name}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+                      <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/></Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
+
+      <!-- 系統維護 -->
+      <TabItem Header="系統維護" Tag="&#xE90F;" AutomationProperties.Name="系統維護">
+        <DockPanel Margin="28,24,28,20">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8"><TextBlock Style="{StaticResource H1}" Text="系統維護"/>
+            <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="使用 Windows 內建工具做深度清理與修復。標示「需授權」的項目會跳出系統管理員確認視窗。"/></StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding MaintenanceView}">
+              <ItemsControl.GroupStyle><GroupStyle><GroupStyle.HeaderTemplate><DataTemplate><TextBlock Style="{StaticResource H2}" Text="{Binding Name}" Margin="5,12,0,8"/></DataTemplate></GroupStyle.HeaderTemplate></GroupStyle></ItemsControl.GroupStyle>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="White" BorderBrush="{StaticResource Rule}" BorderThickness="1" Margin="0,0,0,-1" Padding="16,11">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Style="{StaticResource Small}" MinWidth="64" Margin="16,0,0,0" Content="{Binding Button}" CommandParameter="{Binding}"
+                              Command="{Binding DataContext.RunMaintenance, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                      <TextBlock DockPanel.Dock="Right" Text="需授權" FontSize="13" Foreground="{StaticResource Warn}" VerticalAlignment="Center" Visibility="{Binding Admin, Converter={StaticResource Show}}"/>
+                      <StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Sub}" FontSize="13" Margin="0,2,0,0" Text="{Binding Description}"/></StackPanel>
+                    </DockPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>
