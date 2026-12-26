@@ -1,0 +1,17 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PCBooster" Width="460" SizeToContent="Height" MaxHeight="640" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="White"
+        FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="14" UseLayoutRounding="True">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Background="#F3F5F7" Padding="20,14">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="Yes" MinWidth="96" Padding="14,6" Margin="0,0,10,0"/>
+        <Button Content="取消" IsCancel="True" IsDefault="True" MinWidth="96" Padding="14,6"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <TextBlock x:Name="Message" Margin="22,22,22,24" TextWrapping="Wrap" Foreground="#1B2430" LineHeight="22"/>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

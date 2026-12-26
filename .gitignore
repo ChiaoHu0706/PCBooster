@@ -1,0 +1,6 @@
+# 編譯過程的暫存檔，執行 windows/build.ps1 就會重新產生
+/windows/obj/
+__pycache__/
+
+# 本機工具設定
+/.claude/
