@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ import threading
 import time
 from collections import namedtuple
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # 測試時會換成假的資料夾
 PROC = "/proc"
@@ -1539,14 +1540,189 @@ class CleanLog:
 # 背景工作的性質：CHANGE 會變更系統，不能中途丟下；READ 只讀取；STOPPABLE 會檢查取消要求
 CHANGE, READ, STOPPABLE = "change", "read", "stoppable"
 
-CSS = b"""
-.pcb-title { font-size: 22px; font-weight: 600; }
-.pcb-h2 { font-size: 15px; font-weight: 600; }
-.pcb-big { font-size: 28px; font-weight: 600; }
-.pcb-card { background-color: @theme_base_color; border: 1px solid alpha(@theme_fg_color, 0.15); border-radius: 6px; padding: 14px 16px; }
-.pcb-good { color: mix(@theme_fg_color, #1a9f5b, 0.6); font-weight: 600; }
-.pcb-warn { color: mix(@theme_fg_color, #b06800, 0.6); }
+# 顏色與形狀。名稱和數值與 Windows 版的 windows/src/Theme.xaml 相同，測試會檢查兩者是否一致。
+# 白字放在 Accent 上只有 4.0:1，所以有文字的藍色底一律用 AccentFill。
+PALETTES = {
+    "Light": {
+        "Window": "#F5F5F7", "Sidebar": "#EBEBF0", "Card": "#FFFFFF", "Line": "#E1E1E6", "Ink": "#1D1D1F", "Muted": "#5A5A5F",
+        "Accent": "#007AFF", "AccentFill": "#0071E3", "AccentHover": "#0067D1", "AccentPressed": "#0058B0", "AccentText": "#0064C8", "AccentSoft": "#E3F0FF",
+        "OnAccent": "#FFFFFF", "Good": "#1A7A35", "Warn": "#8F5200", "Fill": "#E6E6EB", "FillHover": "#DCDCE2", "FillPressed": "#CFCFD6",
+        "Hover": "#E2E2E8", "Selected": "#D8D8DF", "Field": "#FFFFFF", "FieldLine": "#818187", "Track": "#E1E1E6", "Focus": "#0068D9",
+        "Thumb": "#86868C", "Raised": "#FFFFFF",
+    },
+    "Dark": {
+        "Window": "#1C1C1E", "Sidebar": "#252527", "Card": "#2A2A2C", "Line": "#3D3D40", "Ink": "#F5F5F7", "Muted": "#B6B6BC",
+        "Accent": "#0A84FF", "AccentFill": "#0071E3", "AccentHover": "#0067D1", "AccentPressed": "#0062C4", "AccentText": "#5AABFF", "AccentSoft": "#17385C",
+        "OnAccent": "#FFFFFF", "Good": "#32D15A", "Warn": "#FFB340", "Fill": "#3E3E42", "FillHover": "#4A4A4E", "FillPressed": "#57575C",
+        "Hover": "#333336", "Selected": "#424246", "Field": "#1F1F21", "FieldLine": "#8E8E93", "Track": "#3A3A3E", "Focus": "#5EB0FF",
+        "Thumb": "#74747A", "Raised": "#66666B",
+    },
+    # 高對比一律採用佈景主題自己的顏色
+    "Contrast": {
+        "Window": "@theme_bg_color", "Sidebar": "@theme_bg_color", "Card": "@theme_bg_color", "Line": "@theme_fg_color", "Ink": "@theme_fg_color", "Muted": "@theme_fg_color",
+        "Accent": "@theme_selected_bg_color", "AccentFill": "@theme_selected_bg_color", "AccentHover": "@theme_selected_bg_color",
+        "AccentPressed": "@theme_selected_bg_color", "AccentText": "@theme_fg_color", "AccentSoft": "@theme_bg_color",
+        "OnAccent": "@theme_selected_fg_color", "Good": "@theme_fg_color", "Warn": "@theme_fg_color", "Fill": "@theme_bg_color",
+        "FillHover": "mix(@theme_bg_color, @theme_fg_color, 0.15)", "FillPressed": "mix(@theme_bg_color, @theme_fg_color, 0.3)",
+        "Hover": "mix(@theme_bg_color, @theme_fg_color, 0.1)", "Selected": "mix(@theme_bg_color, @theme_fg_color, 0.2)",
+        "Field": "@theme_bg_color", "FieldLine": "@theme_fg_color", "Track": "@theme_bg_color", "Focus": "@theme_selected_bg_color",
+        "Thumb": "@theme_fg_color", "Raised": "@theme_bg_color",
+    },
+}
+
+# 字級與圓角是像素，Motion 是秒
+SHAPE = {
+    "TextFigure": 32, "TextTitle": 26, "TextHeading": 16, "TextSmall": 13,
+    "RadiusCard": 12, "RadiusControl": 8, "RadiusSmall": 6, "RadiusCheck": 4,
+    "ShadowCard": 0.07, "DisabledOpacity": 0.45, "Motion": 0.18,
+}
+
+# 規則都限定在 .pcb-root（主視窗的內容區）：Wayland 的標題列也在視窗節點底下，限定在視窗會改到關閉等按鈕。
+# 對話框與下拉選單維持桌面的佈景主題。使用者關閉系統動畫（gtk-enable-animations）時，GTK 會自行停用 transition。
+# GTK 只在使用鍵盤時畫出 outline，外框和控制項之間留有間隙，不靠顏色也看得出來。
+# 頁面裡沒有可操作的項目時，Tab 會停在捲動區，讓方向鍵可以捲動。捲動區不會畫 outline，所以改用內側陰影當外框。
+STYLE = """
+window.pcb { background-color: @pcb_Window; background-image: none; }
+.pcb-root { color: @pcb_Ink; }
+.pcb-root window { color: @theme_fg_color; }
+.pcb-root label { color: inherit; }
+.pcb-root separator { background-color: @pcb_Line; background-image: none; }
+.pcb-root viewport { border: none; background-color: transparent; background-image: none; }
+.pcb-root spinner { color: @pcb_Accent; }
+
+.pcb-root .dim-label { color: @pcb_Muted; opacity: 1; }
+.pcb-root .pcb-title { font-size: ${TextTitle}pt; font-weight: 600; }
+.pcb-root .pcb-h2 { font-size: ${TextHeading}pt; font-weight: 600; }
+.pcb-root .pcb-big { font-size: ${TextFigure}pt; font-weight: 600; }
+.pcb-root .pcb-small { font-size: ${TextSmall}pt; }
+.pcb-root .pcb-name { font-weight: 600; }
+.pcb-root .pcb-good { color: @pcb_Good; font-weight: 600; }
+.pcb-root .pcb-warn { color: @pcb_Warn; }
+.pcb-root .pcb-accent { color: @pcb_AccentText; }
+
+.pcb-root button, .pcb-root check, .pcb-root switch, .pcb-root row, .pcb-root entry, .pcb-root slider {
+  transition: background-color ${Motion}s ease, border-color ${Motion}s ease, opacity ${Motion}s ease;
+}
+.pcb-root button, .pcb-root checkbutton, .pcb-root row, .pcb-root treeview, .pcb-root switch slider {
+  outline-color: @pcb_Focus; outline-style: solid; outline-width: 2px; outline-offset: 2px; -gtk-outline-radius: ${RingOutside}px;
+}
+.pcb-root scrolledwindow:focus { box-shadow: inset 0 0 0 2px @pcb_Focus; }
+
+.pcb-root .pcb-card, .pcb-root .pcb-group {
+  border: 1px solid @pcb_Line; border-radius: ${RadiusCard}px; background-color: @pcb_Card; box-shadow: 0 1px 4px rgba(0, 0, 0, ${ShadowCard});
+}
+.pcb-root .pcb-card { padding: 16px 20px; }
+.pcb-root .pcb-table { padding: 4px 6px 6px 6px; }
+.pcb-root .pcb-group { padding: 0 8px; }
+.pcb-root list { border: none; background-color: transparent; background-image: none; color: @pcb_Ink; }
+.pcb-root .pcb-row, .pcb-root .pcb-group row {
+  padding: 12px; border: none; border-top: 1px solid @pcb_Line; background-color: transparent; background-image: none; color: @pcb_Ink; box-shadow: none;
+}
+.pcb-root .pcb-row:first-child, .pcb-root .pcb-group row:first-child { border-top-style: none; }
+
+.pcb-root stacksidebar, .pcb-root stacksidebar viewport, .pcb-root stacksidebar list { border: none; background-color: @pcb_Sidebar; background-image: none; }
+.pcb-root stacksidebar separator { min-height: 0; margin: 0; background-color: transparent; }
+.pcb-root stacksidebar row {
+  min-height: 20px; margin: 1px 10px; padding: 8px 12px; border: none; border-radius: ${RadiusControl}px;
+  background-color: transparent; background-image: none; box-shadow: none;
+}
+.pcb-root stacksidebar row:first-child { margin-top: 16px; }
+.pcb-root stacksidebar row:hover { background-color: @pcb_Hover; }
+.pcb-root stacksidebar row:selected { background-color: @pcb_Selected; }
+.pcb-root stacksidebar row label { padding: 0; color: @pcb_Ink; }
+.pcb-root stacksidebar row:selected label { font-weight: 600; }
+.pcb-root row { outline-offset: -3px; -gtk-outline-radius: ${RingInside}px; }
+
+.pcb-root button {
+  min-width: 16px; min-height: 22px; padding: 4px 14px; border: 1px solid transparent; border-radius: ${RadiusControl}px;
+  background-color: @pcb_Fill; background-image: none; color: @pcb_Ink; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;
+}
+.pcb-root button:hover { background-color: @pcb_FillHover; }
+.pcb-root button:active, .pcb-root button:checked { background-color: @pcb_FillPressed; }
+.pcb-root button:disabled, .pcb-root checkbutton:disabled, .pcb-root switch:disabled { opacity: ${DisabledOpacity}; }
+.pcb-root button.suggested-action { background-color: @pcb_AccentFill; color: @pcb_OnAccent; font-weight: 600; }
+.pcb-root button.suggested-action:hover { background-color: @pcb_AccentHover; }
+.pcb-root button.suggested-action:active { background-color: @pcb_AccentPressed; }
+.pcb-root button.pcb-mini { min-height: 18px; padding: 4px 12px; font-size: ${TextSmall}pt; }
+.pcb-root combobox arrow { color: @pcb_Muted; }
+
+.pcb-root entry {
+  min-height: 22px; padding: 4px 8px; border: 1px solid @pcb_FieldLine; border-radius: ${RadiusControl}px;
+  background-color: @pcb_Field; background-image: none; color: @pcb_Ink; box-shadow: none;
+}
+.pcb-root entry:focus { border-color: @pcb_Focus; box-shadow: inset 0 0 0 1px @pcb_Focus; }
+.pcb-root check {
+  min-width: 16px; min-height: 16px; border: 1px solid @pcb_FieldLine; border-radius: ${RadiusCheck}px;
+  background-color: @pcb_Field; background-image: none; color: @pcb_OnAccent; box-shadow: none; -gtk-icon-shadow: none;
+}
+.pcb-root check:hover { border-color: @pcb_Accent; }
+.pcb-root check:active { background-color: @pcb_FillPressed; }
+.pcb-root check:checked, .pcb-root check:indeterminate { border-color: @pcb_AccentFill; background-color: @pcb_AccentFill; }
+.pcb-root switch {
+  border: 1px solid @pcb_FieldLine; border-radius: 14px; background-color: @pcb_Track; background-image: none; color: @pcb_Muted;
+  box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;
+}
+.pcb-root switch:checked { border-color: @pcb_AccentFill; background-color: @pcb_AccentFill; color: @pcb_OnAccent; }
+.pcb-root switch slider {
+  min-width: 20px; min-height: 20px; margin: 1px; border: 1px solid @pcb_FieldLine; border-radius: 11px;
+  background-color: @pcb_OnAccent; background-image: none; box-shadow: none; outline-offset: 3px; -gtk-outline-radius: 16px;
+}
+.pcb-root switch:checked slider { border-color: @pcb_OnAccent; }
+
+.pcb-root progressbar trough { min-height: 8px; border: none; border-radius: 4px; background-color: @pcb_Track; background-image: none; box-shadow: none; }
+.pcb-root progressbar progress { min-height: 8px; margin: 0; border: none; border-radius: 4px; background-color: @pcb_Accent; background-image: none; box-shadow: none; }
+
+.pcb-root scrollbar { border: none; background-color: transparent; background-image: none; box-shadow: none; }
+.pcb-root scrollbar.overlay-indicator { opacity: 1; }
+.pcb-root scrollbar trough { border: none; background-color: transparent; background-image: none; box-shadow: none; }
+.pcb-root scrollbar slider {
+  min-width: 6px; min-height: 6px; margin: 0; border: 3px solid transparent; border-radius: 8px;
+  background-color: @pcb_Thumb; background-image: none; background-clip: padding-box; box-shadow: none;
+}
+.pcb-root scrollbar.vertical slider { min-height: 40px; }
+.pcb-root scrollbar.horizontal slider { min-width: 40px; }
+.pcb-root scrollbar slider:hover, .pcb-root scrollbar slider:active { background-color: @pcb_Muted; }
+.pcb-root undershoot { background-color: transparent; background-image: none; }
+.pcb-root undershoot.top { box-shadow: inset 0 1px @pcb_Line; }
+.pcb-root undershoot.bottom { box-shadow: inset 0 -1px @pcb_Line; }
+
+.pcb-root treeview {
+  border-top-color: @pcb_Line; border-left-color: @pcb_Line; background-color: @pcb_Card; color: @pcb_Ink;
+  outline-offset: -3px; -gtk-outline-radius: ${RadiusSmall}px;
+}
+.pcb-root treeview:selected { background-color: @pcb_Selected; color: @pcb_Ink; }
+.pcb-root treeview header button, .pcb-root treeview header button:hover, .pcb-root treeview header button:active {
+  padding: 6px 10px; border: none; border-bottom: 1px solid @pcb_Line; border-radius: 0;
+  background-color: @pcb_Card; color: @pcb_Muted; font-size: ${TextSmall}pt; font-weight: normal;
+}
 """
+
+# 高對比時底色都相同，按鈕、進度條和選取的頁面要有框線才分得出來。
+# 表格選取的資料列用佈景主題的選取顏色；焦點環和已勾選的框原本也是這個顏色，在資料列上要改用文字的顏色才看得見。
+CONTRAST_STYLE = """
+.pcb-root button, .pcb-root progressbar trough { border: 1px solid @pcb_Ink; }
+.pcb-root stacksidebar row:selected { box-shadow: inset 0 0 0 1px @pcb_Ink; }
+.pcb-root treeview:selected { background-color: @pcb_AccentFill; color: @pcb_OnAccent; outline-color: @pcb_OnAccent; }
+.pcb-root treeview check:selected { border-color: @pcb_OnAccent; }
+"""
+
+
+def palette_name(theme, scheme, prefer_dark):
+    """依佈景主題名稱、桌面的 color-scheme 和「偏好深色」設定選擇調色盤。"""
+    theme = theme.lower()
+    if "highcontrast" in theme.replace("-", "").replace(" ", ""):
+        return "Contrast"
+    return "Dark" if scheme == "prefer-dark" or prefer_dark or theme.endswith(("-dark", ":dark")) else "Light"
+
+
+def theme_css(name):
+    """指定調色盤的完整樣式表。"""
+    colors = "".join("@define-color pcb_%s %s;\n" % item for item in PALETTES[name].items())
+    # 字級換算成 pt：一般情況下和像素值相同，使用者開啟桌面的「大型文字」時才會一起放大
+    values = {key: value * 0.75 if key.startswith("Text") else value for key, value in SHAPE.items()}
+    # 焦點環是同心圓角：在外側時比控制項大 4px（間隙 2px 加線寬 2px），在內側時小 1px
+    style = string.Template(STYLE).substitute(values, RingOutside=SHAPE["RadiusControl"] + 4, RingInside=SHAPE["RadiusControl"] - 1)
+    return colors + style + (CONTRAST_STYLE if name == "Contrast" else "")
 
 
 def build_ui():
@@ -1562,38 +1738,107 @@ def build_ui():
     except (ImportError, AttributeError):
         can_draw = False    # 少了繪圖模組時只顯示數值，不畫折線圖
 
-    def label(text="", css=None, wrap=True, dim=False, xalign=0.0, chars=0):
+    class Theme:
+        """跟隨桌面的淺色、深色與高對比設定，改變時立即更新，不需要重新啟動。"""
+
+        def __init__(self):
+            self.name = None
+            self.settings = Gtk.Settings.get_default()
+            # 使用者自己的設定只在啟動時讀一次：apply 會改寫這個屬性，之後再讀就分不出是誰設定的
+            self.prefer_dark = self.settings.get_property("gtk-application-prefer-dark-theme")
+            self.provider = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            # 直接開啟不存在的 schema 會讓整個程式中止，所以先查詢；較舊的桌面沒有 color-scheme
+            source = Gio.SettingsSchemaSource.get_default()
+            schema = source.lookup("org.gnome.desktop.interface", True) if source else None
+            self.desktop = Gio.Settings.new("org.gnome.desktop.interface") if schema and schema.has_key("color-scheme") else None
+            self.settings.connect("notify::gtk-theme-name", lambda *_a: self.apply())
+            if self.desktop:
+                self.desktop.connect("changed::color-scheme", lambda *_a: self.apply())     # 要先連接再讀取，之後才會收到變更通知
+            self.apply()
+
+        def apply(self):
+            theme = os.environ.get("GTK_THEME") or self.settings.get_property("gtk-theme-name") or ""     # GTK 以環境變數優先
+            name = palette_name(theme, self.desktop.get_string("color-scheme") if self.desktop else "", self.prefer_dark)
+            # 標題列與對話框由佈景主題繪製，要一起切換。高對比有自己的配色，維持使用者原本的設定
+            dark = self.prefer_dark if name == "Contrast" else name == "Dark"
+            if self.settings.get_property("gtk-application-prefer-dark-theme") != dark:
+                self.settings.set_property("gtk-application-prefer-dark-theme", dark)
+            if name != self.name:
+                self.name = name
+                try:
+                    self.provider.load_from_data(theme_css(name).encode("utf-8"))
+                except GLib.Error as e:     # 樣式有問題只影響外觀，功能照常
+                    print("部分樣式沒有載入：%s" % e, file=sys.stderr)
+            for window in Gtk.Window.list_toplevels():      # 折線圖是自己畫的，要另外通知
+                window.queue_draw()
+
+    def label(text="", css="", wrap=True, dim=False, xalign=0.0, chars=0):
         """chars 是最小寬度。捲動區以外的長文字一定要指定，否則 GTK 會以「一行一個字」計算視窗的最小高度。"""
         w = Gtk.Label(label=text, xalign=xalign)
         if chars:
             w.set_width_chars(chars)
         w.set_line_wrap(wrap)
         w.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        if css:
-            w.get_style_context().add_class(css)
-        if dim:
-            w.get_style_context().add_class("dim-label")
-        return w
+        return styled(w, css + (" dim-label" if dim else ""))
 
-    def button(text, action, primary=False):
+    def button(text, action, primary=False, small=False):
         w = Gtk.Button(label=text)
         w.set_valign(Gtk.Align.CENTER)
-        if primary:
-            w.get_style_context().add_class("suggested-action")
         w.connect("clicked", lambda _b: action())
+        return styled(w, "suggested-action" if primary else "pcb-mini" if small else "")
+
+    def box(vertical=True, spacing=8, css=""):
+        return styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=spacing), css)
+
+    def styled(w, css):
+        """css 是以空白分隔的樣式類別。"""
+        for name in css.split():
+            w.get_style_context().add_class(name)
         return w
 
-    def box(vertical=True, spacing=8, css=None):
-        w = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=spacing)
-        if css:
-            w.get_style_context().add_class(css)
+    def inset(w, top=0, bottom=0):
+        """頁面內容和視窗邊緣的距離。"""
+        w.set_margin_start(28)
+        w.set_margin_end(28)
+        w.set_margin_top(top)
+        w.set_margin_bottom(bottom)
         return w
 
     def scrolled(child):
+        """留白放在捲動區裡面：捲軸才會靠在視窗邊緣，面板的陰影和焦點環也不會被切掉。"""
         w = Gtk.ScrolledWindow()
         w.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        w.add(child)
+        w.add(inset(child, 4, 24))
         return w
+
+    def framed(view, name):
+        """放在面板裡的表格。GTK 3 不會依圓角裁切內容，所以面板四邊留有空間，避免表格的方角蓋住圓角。"""
+        view.get_accessible().set_name(name)
+        view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)
+        sw = Gtk.ScrolledWindow()
+        sw.add(view)
+        card = box(True, 0, "pcb-card pcb-table")
+        card.pack_start(sw, True, True, 0)
+        return inset(card)
+
+    def section(parent, title):
+        """標題在外、項目收在同一張面板裡的群組。傳回面板。"""
+        head = label(title, "pcb-h2")
+        head.set_margin_top(12 if parent.get_children() else 0)
+        card = box(True, 0, "pcb-group")
+        parent.pack_start(head, False, False, 0)
+        parent.pack_start(card, False, False, 0)
+        return card
+
+    def fit(width, height):
+        """視窗大小不超過螢幕的可用範圍，並預留標題列的高度。"""
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)       # Wayland 沒有主要螢幕
+        if not monitor:
+            return width, height
+        area = monitor.get_workarea()
+        return min(width, area.width), min(height, area.height - 40)
 
     def clear(container):
         for c in container.get_children():
@@ -1603,8 +1848,9 @@ def build_ui():
     class Chart(Gtk.DrawingArea):
         """最近兩分鐘的使用率，固定 0 到 100%。"""
 
-        def __init__(self):
+        def __init__(self, name):
             super().__init__()
+            self.get_accessible().set_name(name)
             self.values = []
             self.hover = None
             self.set_size_request(-1, 120)
@@ -1622,19 +1868,26 @@ def build_ui():
             self.values = (self.values + [value])[-60:]
             self.queue_draw()
 
+        def ink(self, cr, key, alpha=1.0):
+            """取用樣式表目前的顏色，高對比時會是佈景主題的顏色。樣式沒有載入時改用文字顏色。"""
+            context = self.get_style_context()
+            found, color = context.lookup_color("pcb_" + key)
+            if not found:
+                color = context.get_color(Gtk.StateFlags.NORMAL)
+            cr.set_source_rgba(color.red, color.green, color.blue, alpha)
+
         def on_draw(self, _w, cr):
-            fg = self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
-            w, h = self.get_allocated_width() - 48, self.get_allocated_height() - 28
-            left, top = 38, 8
-            cr.set_font_size(11)
+            w, h = self.get_allocated_width() - 56, self.get_allocated_height() - 28
+            left, top = 46, 8
+            cr.set_font_size(SHAPE["TextSmall"])
             for v in (0, 50, 100):
                 y = round(top + h * (1 - v / 100.0)) + 0.5
-                cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.15)
+                self.ink(cr, "Line")
                 cr.set_line_width(1)
                 cr.move_to(left, y)
                 cr.line_to(left + w, y)
                 cr.stroke()
-                cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.7)
+                self.ink(cr, "Muted")
                 text = "%d%%" % v
                 cr.move_to(left - 6 - cr.text_extents(text)[2], y + 4)
                 cr.show_text(text)
@@ -1643,38 +1896,40 @@ def build_ui():
             step = w / 59.0
             n = len(self.values)
             pts = [(left + w - (n - 1 - i) * step, top + h * (1 - v / 100.0)) for i, v in enumerate(self.values)]
-            blue = (0.145, 0.49, 0.878)
             if n > 1:
                 cr.move_to(pts[0][0], top + h)
                 for p in pts:
                     cr.line_to(*p)
                 cr.line_to(pts[-1][0], top + h)
                 cr.close_path()
-                cr.set_source_rgba(*blue + (0.1,))
+                self.ink(cr, "Accent", 0.12)
                 cr.fill()
                 cr.move_to(*pts[0])
                 for p in pts[1:]:
                     cr.line_to(*p)
-                cr.set_source_rgb(*blue)
+                self.ink(cr, "Accent")
                 cr.set_line_width(2)
                 cr.stroke()
             i = n - 1
             if self.hover is not None and step > 0:
                 i = max(0, min(n - 1, n - 1 - int(round((left + w - self.hover) / step))))
-            cr.arc(pts[i][0], pts[i][1], 4, 0, 6.2832)
-            cr.set_source_rgb(*blue)
-            cr.fill()
+            for key, radius in (("Card", 6), ("Accent", 4)):
+                cr.new_path()
+                cr.arc(pts[i][0], pts[i][1], radius, 0, 6.2832)
+                self.ink(cr, key)
+                cr.fill()
             if self.hover is not None:
                 text = "%.0f%%" % self.values[i]
-                cr.set_source_rgba(fg.red, fg.green, fg.blue, 1)
-                cr.move_to(max(left, min(left + w - 30, pts[i][0] - 12)), top + h + 16)
+                self.ink(cr, "Ink")
+                cr.move_to(max(left, min(left + w - 34, pts[i][0] - 14)), top + h + 16)
                 cr.show_text(text)
             return False
 
     class Window(Gtk.ApplicationWindow):
         def __init__(self, app):
             super().__init__(application=app, title="PCBooster 電腦清理與效能工具")
-            self.set_default_size(1080, 740)
+            self.set_size_request(*fit(860, 560))
+            self.set_default_size(*fit(1080, 740))
             self.busy = self.changing = False
             self.closing = threading.Event()
             self.cancel = threading.Event()
@@ -1695,22 +1950,24 @@ def build_ui():
 
             self.stack = Gtk.Stack()
             sidebar = Gtk.StackSidebar(stack=self.stack)
-            sidebar.set_size_request(170, -1)
+            sidebar.set_size_request(200, -1)
             body = box(False, 0)
             body.pack_start(sidebar, False, False, 0)
             body.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
             body.pack_start(self.stack, True, True, 0)
 
-            self.status = label("", wrap=False)
+            self.status = label("", "pcb-small", wrap=False, dim=True)
             self.status.set_ellipsize(Pango.EllipsizeMode.END)
             self.spinner = Gtk.Spinner()
-            self.stop_button = button("停止", self.cancel.set)
-            bar = box(False, 10)
-            bar.set_border_width(8)
+            self.spinner.get_accessible().set_name("工作進行中")
+            self.stop_button = button("停止", self.cancel.set, small=True)
+            bar = inset(box(False, 12), 4, 4)
+            bar.set_size_request(-1, 36)        # 「停止」出現時高度不變
             bar.pack_start(self.spinner, False, False, 0)
             bar.pack_start(self.status, True, True, 0)
             bar.pack_end(self.stop_button, False, False, 0)
-            root = box(True, 0)
+            styled(self, "pcb")
+            root = box(True, 0, "pcb-root")
             root.pack_start(body, True, True, 0)
             root.pack_start(Gtk.Separator(), False, False, 0)
             root.pack_start(bar, False, False, 0)
@@ -1738,10 +1995,10 @@ def build_ui():
 
         # ---------- 共用 ----------
         def page(self, key, title, subtitle, *buttons):
-            outer = box(True, 12)
-            outer.set_border_width(22)
-            head = box(False, 10)
+            outer = box(True, 16)
+            head = inset(box(False, 8), 28)
             texts = box(True, 4)
+            texts.set_margin_end(8)
             texts.pack_start(label(title, "pcb-title", wrap=False), False, False, 0)
             sub = label(subtitle, dim=True, chars=14)
             texts.pack_start(sub, False, False, 0)
@@ -1752,8 +2009,8 @@ def build_ui():
             self.stack.add_titled(outer, key, title)
             return outer, sub
 
-        def act(self, text, action, primary=False):
-            b = button(text, action, primary)
+        def act(self, text, action, primary=False, small=False):
+            b = button(text, action, primary, small)
             self.actions.append(b)
             return b
 
@@ -1838,11 +2095,12 @@ def build_ui():
             if self.stack.get_visible_child_name() == "apps" and not self.apps_tried and not self.busy:
                 self.load_apps()
 
-        def table(self, columns, types, right=(), expand=0):
+        def table(self, name, columns, types, right=(), expand=0):
             store = Gtk.ListStore(*types)
             view = Gtk.TreeView(model=store)
             for i, title in columns:
                 cell = Gtk.CellRendererText()
+                cell.set_padding(8, 8)
                 cell.set_property("ellipsize", Pango.EllipsizeMode.END if i in expand_set(expand) else Pango.EllipsizeMode.NONE)
                 if i in right:
                     cell.set_property("xalign", 1.0)
@@ -1852,34 +2110,35 @@ def build_ui():
                 if i in right:
                     col.set_alignment(1.0)
                 view.append_column(col)
-            sw = Gtk.ScrolledWindow()
-            sw.set_shadow_type(Gtk.ShadowType.IN)
-            sw.add(view)
-            return store, view, sw
+            return store, view, framed(view, name)
 
         # ---------- 總覽 ----------
         def page_overview(self):
             outer, self.summary = self.page("overview", "總覽", "正在讀取硬體資訊", self.act("掃描可清理的檔案", self.go_clean, True))
-            grid = Gtk.Grid(column_spacing=14, row_spacing=14, column_homogeneous=True)
+            grid = Gtk.Grid(column_spacing=16, row_spacing=16, column_homogeneous=True)
             self.meters = {}
             for i, (key, title) in enumerate((("cpu", "CPU 使用率"), ("gpu", "GPU 使用率"), ("mem", "記憶體"), ("disk", "系統磁碟"))):
                 card = box(True, 4, "pcb-card")
                 value, detail, bar = label("—", "pcb-big"), label("", dim=True), Gtk.ProgressBar()
-                chart = Chart() if can_draw and key in ("cpu", "gpu") else None
+                bar.get_accessible().set_name(title if title.endswith("使用率") else title + "使用率")
+                chart = Chart(key.upper() + " 最近兩分鐘使用率") if can_draw and key in ("cpu", "gpu") else None
                 card.pack_start(label(title, "pcb-h2"), False, False, 0)
                 card.pack_start(value, False, False, 0)
-                card.pack_start(chart or bar, False, False, 0)
+                gauge = chart or bar
+                gauge.set_margin_top(4)
+                gauge.set_margin_bottom(4)
+                card.pack_start(gauge, False, False, 0)
                 card.pack_start(detail, False, False, 0)
                 self.meters[key] = (value, detail, bar, chart)
                 grid.attach(card, i % 2, i // 2, 1, 1)
-            advice = box(True, 6, "pcb-card")
+            advice = box(True, 12, "pcb-card")
             advice.pack_start(label("可以改善的地方", "pcb-h2"), False, False, 0)
-            self.advice_box = box(True, 8)
+            self.advice_box = box(True, 12)
             self.advice_seen = None
             advice.pack_start(self.advice_box, False, False, 0)
-            top = box(True, 6, "pcb-card")
+            top = box(True, 12, "pcb-card")
             top.pack_start(label("目前最耗 CPU 的程式", "pcb-h2"), False, False, 0)
-            self.top_grid = Gtk.Grid(column_spacing=16, row_spacing=6)
+            self.top_grid = Gtk.Grid(column_spacing=16, row_spacing=8)
             top.pack_start(self.top_grid, False, False, 0)
             grid.attach(advice, 0, 2, 1, 1)
             grid.attach(top, 1, 2, 1, 1)
@@ -1887,7 +2146,7 @@ def build_ui():
             if not can_draw:
                 hint = label("安裝 python3-gi-cairo 後可以顯示折線圖：sudo apt install python3-gi-cairo", dim=True)
                 hint.set_selectable(True)
-                outer.pack_start(hint, False, False, 0)
+                outer.pack_start(inset(hint, bottom=20), False, False, 0)
 
         def go_clean(self):
             self.go("clean")
@@ -1950,13 +2209,16 @@ def build_ui():
             self.advice_seen = items
             clear(self.advice_box)
             for important, text, target in items:
-                row = box(False, 10)
-                tag = label("需要注意" if important else "建議", "pcb-warn" if important else None, wrap=False, dim=not important)
+                row = box(False, 12)
+                tag = label("需要注意" if important else "建議", "pcb-small pcb-name " + ("pcb-warn" if important else "pcb-accent"), wrap=False)
                 tag.set_valign(Gtk.Align.START)
+                tag.set_size_request(60, -1)
                 row.pack_start(tag, False, False, 0)
                 row.pack_start(label(text), True, True, 0)
                 if target:
-                    row.pack_end(button("前往", lambda t=target: self.go(t)), False, False, 0)
+                    go = button("前往", lambda t=target: self.go(t), small=True)
+                    go.get_accessible().set_description(text)
+                    row.pack_end(go, False, False, 0)
                 self.advice_box.pack_start(row, False, False, 0)
             if not items:
                 self.advice_box.pack_start(label("目前沒有發現需要調整的地方。", dim=True), False, False, 0)
@@ -1966,22 +2228,23 @@ def build_ui():
         def page_clean(self):
             outer, _ = self.page("clean", "垃圾清理", "依類別勾選要清理的內容。清理可以釋放磁碟空間；套件快取與系統記錄請到「系統維護」處理。",
                                  button("清理紀錄", self.open_logs))
-            line = box(False, 8)
+            line = inset(box(False, 8))
             line.pack_start(label("暫存檔只清理超過", wrap=False), False, False, 0)
             self.age = Gtk.ComboBoxText()
+            self.age.get_accessible().set_name("暫存檔保留天數")
             for d in ("1", "3", "7", "30"):
                 self.age.append(d, d + " 天")
             self.age.set_active_id("7")
             self.actions.append(self.age)       # 工作進行中不能改天數，避免確認的內容和實際刪除的不同
             line.pack_start(self.age, False, False, 0)
-            line.pack_start(label("沒有更動的項目（變更後請重新掃描）", wrap=False), False, False, 0)
+            line.pack_start(label("沒有更動的項目（變更後請重新掃描）", wrap=False, dim=True), False, False, 0)
             outer.pack_start(line, False, False, 0)
-            holder = box(True, 10)
+            holder = box(True, 12)
             self.clean_rows = {}
             self.clean_groups = []
             present = [t for t in targets() if self.cleaner.present(t)]
             for category in dict.fromkeys(t.category for t in present):
-                card = box(True, 8, "pcb-card")
+                card = box(True, 12, "pcb-card")
                 head = Gtk.CheckButton()
                 head.add(label(category, "pcb-h2"))
                 total = label("", "pcb-h2", wrap=False, xalign=1.0)
@@ -1992,15 +2255,15 @@ def build_ui():
                 members = [t for t in present if t.category == category]
                 for t in members:
                     row = box(False, 8)
-                    row.set_margin_start(22)
+                    row.set_margin_start(24)
                     check = Gtk.CheckButton()
                     check.set_active(t.recommended)
                     check.set_valign(Gtk.Align.START)
                     check.get_accessible().set_name(t.name)
                     texts = box(True, 2)
                     texts.pack_start(label(t.name), False, False, 0)
-                    texts.pack_start(label(t.description, dim=True), False, False, 0)
-                    size, note = label("尚未掃描", xalign=1.0), label("", "pcb-warn", xalign=1.0)
+                    texts.pack_start(label(t.description, "pcb-small", dim=True), False, False, 0)
+                    size, note = label("尚未掃描", xalign=1.0), label("", "pcb-warn pcb-small", xalign=1.0)
                     side = box(True, 2)
                     side.pack_start(size, False, False, 0)
                     side.pack_start(note, False, False, 0)
@@ -2015,8 +2278,8 @@ def build_ui():
                 head.connect("clicked", lambda _h, g=group: self.toggle_group(g))
                 holder.pack_start(card, False, False, 0)
             outer.pack_start(scrolled(holder), True, True, 0)
-            foot = box(False, 10)
-            self.clean_total = label("按「掃描」查看可以釋放多少空間。掃描不會刪除任何檔案。", chars=12)
+            foot = inset(box(False, 8), bottom=20)
+            self.clean_total = label("按「掃描」查看可以釋放多少空間。掃描不會刪除任何檔案。", "pcb-name", chars=12)
             self.clean_button = self.act("清理勾選項目", self.clean, True)
             foot.pack_start(self.clean_total, True, True, 0)
             foot.pack_end(self.clean_button, False, False, 0)
@@ -2163,25 +2426,30 @@ def build_ui():
         def page_tweaks(self):
             outer, _ = self.page("tweaks", "效能調整", "調整 CPU 與 GPU 相關設定。變更前會先記下原本的值，隨時可以還原。",
                                  self.act("全部還原", self.restore_all), self.act("套用建議項目", self.apply_recommended, True))
-            holder = box(True, 10)
+            holder = box(True, 0)
+            card = box(True, 0, "pcb-group")
+            holder.pack_start(card, False, False, 0)
             for t in self.tweaks:
-                card = box(False, 12, "pcb-card")
-                texts = box(True, 3)
-                texts.pack_start(label(t.name + ("（建議）" if t.recommended else ""), "pcb-h2"), False, False, 0)
-                texts.pack_start(label(t.description, dim=True), False, False, 0)
+                row = box(False, 8, "pcb-row")
+                texts = box(True, 4)
+                texts.pack_start(label(t.name + ("（建議）" if t.recommended else ""), "pcb-name"), False, False, 0)
+                texts.pack_start(label(t.description, "pcb-small", dim=True), False, False, 0)
                 need = t.note or ("需要系統管理員授權，重新開機後生效" if t.admin else "")
                 if need:
-                    texts.pack_start(label(need, "pcb-warn"), False, False, 0)
-                state = label("讀取中")
+                    texts.pack_start(label(need, "pcb-warn pcb-small"), False, False, 0)
+                state = label("讀取中", dim=True)
                 state.set_size_request(170, -1)
-                undo = button("還原", lambda t=t: self.restore_tweak(t))
-                do = button("套用", lambda t=t: self.apply_tweak(t))
-                card.pack_start(texts, True, True, 0)
-                card.pack_end(undo, False, False, 0)
-                card.pack_end(do, False, False, 0)
-                card.pack_end(state, False, False, 0)
+                state.set_margin_start(8)
+                undo = button("還原", lambda t=t: self.restore_tweak(t), small=True)
+                do = button("套用", lambda t=t: self.apply_tweak(t), small=True)
+                for b in (undo, do):
+                    b.get_accessible().set_description(t.name)
+                row.pack_start(texts, True, True, 0)
+                row.pack_end(undo, False, False, 0)
+                row.pack_end(do, False, False, 0)
+                row.pack_end(state, False, False, 0)
                 self.tweak_rows[t.id] = (state, do, undo)
-                holder.pack_start(card, False, False, 0)
+                card.pack_start(row, False, False, 0)
             outer.pack_start(scrolled(holder), True, True, 0)
 
         def refresh_tweaks(self):
@@ -2275,17 +2543,20 @@ def build_ui():
             outer, _ = self.page("startup", "開機啟動", "停用登入時不需要自動啟動的程式。停用不會移除程式，隨時可以再啟用。", button("重新整理", self.load_startup))
             self.startup_box = Gtk.ListBox()
             self.startup_box.set_selection_mode(Gtk.SelectionMode.NONE)
-            outer.pack_start(scrolled(self.startup_box), True, True, 0)
+            holder = box(True, 0)
+            card = box(True, 0, "pcb-group")
+            card.pack_start(self.startup_box, False, False, 0)
+            holder.pack_start(card, False, False, 0)
+            outer.pack_start(scrolled(holder), True, True, 0)
 
         def load_startup(self):
             self.entries = self.autostart.list()
             clear(self.startup_box)
             for e in self.entries:
                 row = box(False, 12)
-                row.set_border_width(10)
-                texts = box(True, 2)
-                texts.pack_start(label(e.name), False, False, 0)
-                command = label(e.command, dim=True, wrap=False)
+                texts = box(True, 4)
+                texts.pack_start(label(e.name, "pcb-name"), False, False, 0)
+                command = label(e.command, "pcb-small", dim=True, wrap=False)
                 command.set_ellipsize(Pango.EllipsizeMode.END)
                 texts.pack_start(command, False, False, 0)
                 switch = Gtk.Switch(active=e.enabled, valign=Gtk.Align.CENTER, sensitive=not e.protected)
@@ -2293,7 +2564,7 @@ def build_ui():
                 switch.connect("state-set", lambda s, on, e=e: self.toggle_startup(s, on, e))
                 row.pack_start(texts, True, True, 0)
                 row.pack_end(switch, False, False, 0)
-                row.pack_end(label("系統元件" if e.protected else "系統" if e.system else "目前使用者", dim=True, wrap=False), False, False, 0)
+                row.pack_end(label("系統元件" if e.protected else "系統" if e.system else "目前使用者", "pcb-small", dim=True, wrap=False), False, False, 0)
                 self.startup_box.add(row)
             self.startup_box.show_all()
             self.update_advice()
@@ -2317,9 +2588,10 @@ def build_ui():
             self.by_memory.connect("toggled", lambda _c: self.fill_processes())
             outer, _ = self.page("processes", "執行中程式", "數值每兩秒更新，順序固定以免按錯。系統必要的程式不能結束。",
                                  self.by_memory, button("重新排序", self.fill_processes))
-            self.proc_store, self.proc_view, sw = self.table(((0, "名稱"), (1, "數量"), (2, "CPU"), (3, "記憶體"), (4, "說明")), (str, str, str, str, str), (1, 2, 3))
-            outer.pack_start(sw, True, True, 0)
-            foot = box(False, 10)
+            self.proc_store, self.proc_view, card = self.table(
+                "執行中程式", ((0, "名稱"), (1, "數量"), (2, "CPU"), (3, "記憶體"), (4, "說明")), (str, str, str, str, str), (1, 2, 3))
+            outer.pack_start(card, True, True, 0)
+            foot = inset(box(False, 8), bottom=20)
             foot.pack_end(self.act("結束選取的程式", self.end_process), False, False, 0)
             outer.pack_start(foot, False, False, 0)
 
@@ -2366,14 +2638,17 @@ def build_ui():
         # ---------- 檔案分析 ----------
         def page_files(self):
             outer, _ = self.page("files", "檔案分析", "找出佔空間的大型檔案，或內容完全相同的重複檔案。選取的檔案只會移到資源回收筒。找重複檔案時會略過隱藏資料夾、snap 和暫存資料夾。")
-            line = box(False, 8)
+            line = inset(box(False, 8))
             self.mode = Gtk.ComboBoxText()
+            self.mode.get_accessible().set_name("分析類型")
             self.mode.append("large", "大型檔案")
             self.mode.append("dup", "重複檔案")
             self.mode.set_active_id("large")
             self.place = Gtk.FileChooserButton(title="選擇要掃描的資料夾", action=Gtk.FileChooserAction.SELECT_FOLDER)
             self.place.set_filename(self.cleaner.env.home)
+            self.place.get_accessible().set_name("掃描範圍")
             self.minimum = Gtk.ComboBoxText()
+            self.minimum.get_accessible().set_name("最小檔案大小")
             for n in (1, 10, 100, 500, 1024):
                 self.minimum.append(str(n), fmt_bytes(n * MB) + " 以上")
             self.minimum.set_active_id("100")
@@ -2387,6 +2662,7 @@ def build_ui():
             view.append_column(Gtk.TreeViewColumn("", toggle, active=0))
             for i, title, expand in ((1, "名稱", True), (2, "大小", False), (3, "類型", False), (4, "修改日期", False), (5, "重複組別", False), (6, "所在資料夾", True)):
                 cell = Gtk.CellRendererText()
+                cell.set_padding(8, 8)
                 if expand:
                     cell.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
                 col = Gtk.TreeViewColumn(title, cell, text=i)
@@ -2394,13 +2670,10 @@ def build_ui():
                 col.set_resizable(True)
                 view.append_column(col)
             self.file_view = view
-            sw = Gtk.ScrolledWindow()
-            sw.set_shadow_type(Gtk.ShadowType.IN)
-            sw.add(view)
-            outer.pack_start(sw, True, True, 0)
-            foot = box(False, 10)
-            self.file_total = label("選擇範圍後按「掃描」。掃描只會讀取，不會變更檔案。")
-            outer.pack_start(self.file_total, False, False, 0)     # 單獨一行：和三個按鈕擠在一起會把視窗撐高
+            outer.pack_start(framed(view, "掃描結果"), True, True, 0)
+            foot = inset(box(False, 8), bottom=20)
+            self.file_total = label("選擇範圍後按「掃描」。掃描只會讀取，不會變更檔案。", "pcb-name")
+            outer.pack_start(inset(self.file_total), False, False, 0)     # 單獨一行：和三個按鈕擠在一起會把視窗撐高
             foot.pack_end(self.act("移到資源回收筒", self.trash_files), False, False, 0)
             foot.pack_end(self.act("每組保留最舊的一份", self.mark_duplicates), False, False, 0)
             foot.pack_end(button("開啟所在位置", self.reveal_file), False, False, 0)
@@ -2510,9 +2783,9 @@ def build_ui():
         # ---------- 軟體 ----------
         def page_apps(self):
             outer, _ = self.page("apps", "軟體移除", "移除用不到的軟體。執行前會先列出所有會被移除的套件。", self.act("重新整理", self.load_apps))
-            self.app_store, self.app_view, sw = self.table(((0, "名稱"), (1, "來源"), (2, "版本"), (3, "大小")), (str, str, str, str), (3,), expand=(0, 2))
-            outer.pack_start(sw, True, True, 0)
-            foot = box(False, 10)
+            self.app_store, self.app_view, card = self.table("已安裝的軟體", ((0, "名稱"), (1, "來源"), (2, "版本"), (3, "大小")), (str, str, str, str), (3,), expand=(0, 2))
+            outer.pack_start(card, True, True, 0)
+            foot = inset(box(False, 8), bottom=20)
             foot.pack_end(self.act("移除選取的軟體", self.remove_selected), False, False, 0)
             outer.pack_start(foot, False, False, 0)
             self.apps = []
@@ -2545,7 +2818,7 @@ def build_ui():
         # ---------- 硬體 ----------
         def page_hardware(self):
             outer, _ = self.page("hardware", "硬體資訊", "維修、升級或詢問問題時，可以複製這份清單。", button("複製全部資訊", self.copy_hardware))
-            self.hw_box = box(True, 6)
+            self.hw_box = box(True, 8)
             outer.pack_start(scrolled(self.hw_box), True, True, 0)
 
         def accept_hardware(self, hw):
@@ -2554,14 +2827,14 @@ def build_ui():
             last = None
             for group, name, value in hw.items:
                 if group != last:
-                    self.hw_box.pack_start(label(group, "pcb-h2"), False, False, 6)
+                    card = section(self.hw_box, group)
                     last = group
-                row = box(False, 12)
+                row = box(False, 12, "pcb-row")
                 key = label(name, dim=True)
                 key.set_size_request(190, -1)
                 row.pack_start(key, False, False, 0)
                 row.pack_start(label(value), True, True, 0)
-                self.hw_box.pack_start(row, False, False, 0)
+                card.pack_start(row, False, False, 0)
             self.hw_box.show_all()
 
         def copy_hardware(self):
@@ -2576,17 +2849,19 @@ def build_ui():
             last = None
             for j in all_jobs():
                 if j.group != last:
-                    holder.pack_start(label(j.group, "pcb-h2"), False, False, 4)
+                    card = section(holder, j.group)
                     last = j.group
-                card = box(False, 12, "pcb-card")
-                texts = box(True, 2)
-                texts.pack_start(label(j.name), False, False, 0)
-                texts.pack_start(label(j.description, dim=True), False, False, 0)
-                card.pack_start(texts, True, True, 0)
-                card.pack_end(self.act(j.button, lambda j=j: self.start_job(j)), False, False, 0)
+                row = box(False, 12, "pcb-row")
+                texts = box(True, 4)
+                texts.pack_start(label(j.name, "pcb-name"), False, False, 0)
+                texts.pack_start(label(j.description, "pcb-small", dim=True), False, False, 0)
+                start = self.act(j.button, lambda j=j: self.start_job(j), small=True)
+                start.get_accessible().set_description(j.name)
+                row.pack_start(texts, True, True, 0)
+                row.pack_end(start, False, False, 0)
                 if j.admin:
-                    card.pack_end(label("需授權", "pcb-warn", wrap=False), False, False, 0)
-                holder.pack_start(card, False, False, 0)
+                    row.pack_end(label("需授權", "pcb-warn pcb-small", wrap=False), False, False, 0)
+                card.pack_start(row, False, False, 0)
             outer.pack_start(scrolled(holder), True, True, 0)
 
         def start_job(self, j):
@@ -2618,9 +2893,7 @@ def build_ui():
         def do_activate(self):
             window = self.get_active_window()
             if not window:
-                provider = Gtk.CssProvider()
-                provider.load_from_data(CSS)
-                Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                self.theme = Theme()        # 保留參照，才會持續收到設定變更
                 window = Window(self)
             window.present()
 

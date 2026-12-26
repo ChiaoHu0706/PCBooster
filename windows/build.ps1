@@ -69,32 +69,58 @@ using System.Runtime.Versioning;
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 "@ | Set-Content $info -Encoding UTF8
 
+# The manifest carries the version too, so it is filled in here instead of being edited by hand.
+$manifest = Join-Path $obj 'app.manifest'
+$text = [IO.File]::ReadAllText((Join-Path $here 'src\app.manifest'))
+if (-not $text.Contains('version="0.0.0.0"')) { throw 'app.manifest must contain version="0.0.0.0" as the placeholder.' }
+[IO.File]::WriteAllText($manifest, $text.Replace('version="0.0.0.0"', "version=`"$version.0`""))
+
 $refs = 'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll', 'System.Xaml.dll',
         'System.Management.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll' | ForEach-Object { '/r:' + (Join-Path $fx $_) }
 $src = Join-Path $here 'src'
 $common = @('/nologo', '/codepage:65001', '/platform:x64', '/optimize+', '/warnaserror+', '/utf8output',
-    "/win32icon:$icon", "/win32manifest:$src\app.manifest", "/resource:$src\MainWindow.xaml,MainWindow.xaml",
-    "/resource:$src\ConfirmDialog.xaml,ConfirmDialog.xaml", "/resource:$icon,app.ico") + $refs
+    "/win32icon:$icon", "/win32manifest:$manifest", "/resource:$src\MainWindow.xaml,MainWindow.xaml",
+    "/resource:$src\ConfirmDialog.xaml,ConfirmDialog.xaml", "/resource:$src\Theme.xaml,Theme.xaml", "/resource:$icon,app.ico") + $refs
+
+# Starts the compiler without waiting, so that the program and its tests can be compiled at the same time.
+function Start-Compile([string]$name, [string[]]$options) {
+    $log = Join-Path $obj "$name.txt"
+    $quoted = $common + $options | ForEach-Object { '"' + $_ + '"' }
+    $p = Start-Process $csc -ArgumentList $quoted -NoNewWindow -PassThru -RedirectStandardOutput $log
+    $null = $p.Handle   # keeps ExitCode available after the process ends
+    [pscustomobject]@{ Process = $p; Log = $log }
+}
+function Wait-Compile($job, [string]$failure) {
+    $job.Process.WaitForExit()
+    Get-Content $job.Log -Encoding UTF8
+    if ($job.Process.ExitCode -ne 0) { throw $failure }
+}
 
 $exe = Join-Path $dist 'PCBooster.exe'
-& $csc @common /target:winexe "/out:$exe" "$src\*.cs" $info
-if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+$testExe = Join-Path $obj 'PCBooster.Tests.exe'
+$main = Start-Compile 'build' @('/target:winexe', "/out:$exe", "$src\*.cs", $info)
+if ($Test) { $tests = Start-Compile 'build-tests' @('/target:exe', '/main:PCBooster.Tests', "/out:$testExe", "$src\*.cs", "$here\tests\*.cs", $info) }
+Wait-Compile $main 'Build failed.'
 "Built $exe ($([math]::Round((Get-Item $exe).Length / 1KB)) KB, version $version)"
 
 if ($Test) {
-    $testExe = Join-Path $obj 'PCBooster.Tests.exe'
-    & $csc @common /target:exe /main:PCBooster.Tests "/out:$testExe" "$src\*.cs" "$here\tests\*.cs" $info
-    if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
-    # Short path on purpose: deep folders would hit the 260-character limit. Both parts run at the same time.
+    Wait-Compile $tests 'Test build failed.'
+    # Short path on purpose: deep folders would hit the 260-character limit. The parts are independent and run at the
+    # same time, except "reads": it compares CPU totals, which the load of the other parts would distort, so it goes last.
     $work = Join-Path ([IO.Path]::GetTempPath()) 'PCBoosterTest'
     New-Item -ItemType Directory -Force $work | Out-Null
-    $runs = foreach ($part in 'core', 'ui') {
+    $runs = @()
+    foreach ($part in 'core', 'ui', 'look', 'small', 'reads') {
+        if ($part -eq 'reads') { $runs | ForEach-Object { $_.Process.WaitForExit() } }
         $p = Start-Process $testExe -ArgumentList "`"$work`" $part" -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $work "$part.txt")
         $null = $p.Handle   # keeps ExitCode available after the process ends
-        [pscustomobject]@{ Part = $part; Process = $p }
+        $runs += [pscustomobject]@{ Part = $part; Process = $p }
     }
-    $runs | ForEach-Object { $_.Process.WaitForExit() }
-    $runs | ForEach-Object { Get-Content (Join-Path $work "$($_.Part).txt") -Encoding UTF8 }
-    "Screenshots: $work\ui"
+    $p.WaitForExit()
+    $runs | ForEach-Object {
+        "== $($_.Part) ($([math]::Round(($_.Process.ExitTime - $_.Process.StartTime).TotalSeconds, 1)) s)"
+        Get-Content (Join-Path $work "$($_.Part).txt") -Encoding UTF8
+    }
+    "Screenshots: $work\ui, $work\look, $work\small"
     if ($runs | Where-Object { $_.Process.ExitCode -ne 0 }) { throw 'Tests failed.' }
 }

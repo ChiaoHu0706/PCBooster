@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -712,6 +713,75 @@ class System(Base):
         path = os.path.join(os.path.dirname(os.path.abspath(p.__file__)), "..", "VERSION")
         if os.path.exists(path):
             self.assertEqual(p.read_text(path).strip(), p.VERSION)
+
+
+class Appearance(unittest.TestCase):
+    """介面的顏色與樣式。只檢查數值和文字內容，不需要桌面環境。"""
+
+    def windows_theme(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(p.__file__)), "..", "windows", "src", "Theme.xaml")
+        if not os.path.exists(path):
+            self.skipTest("沒有 Windows 版的原始碼可以比對")
+        return p.read_text(path)
+
+    def test_palettes_match_windows(self):
+        xaml = self.windows_theme()
+        for name in ("Light", "Dark"):
+            body = re.search(r'<ResourceDictionary x:Key="%s">(.*?)</ResourceDictionary>' % name, xaml, re.S).group(1)
+            self.assertEqual(dict(re.findall(r'<SolidColorBrush x:Key="(\w+)" Color="(#[0-9A-F]{6})"/>', body)), p.PALETTES[name])
+        self.assertEqual(set(p.PALETTES["Contrast"]), set(p.PALETTES["Light"]))
+
+    def test_shape_matches_windows(self):
+        found = dict(re.findall(r'<(?:s:Double|CornerRadius|Duration) x:Key="(\w+)">([\d.:]+)<', self.windows_theme()))
+        self.assertEqual({key: float(found[key].split(":")[-1]) for key in p.SHAPE}, p.SHAPE)
+
+    @staticmethod
+    def contrast(a, b):
+        """WCAG 2 的對比值。"""
+        def luminance(color):
+            parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            red, green, blue = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in parts]
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        low, high = sorted((luminance(a), luminance(b)))
+        return (high + 0.05) / (low + 0.05)
+
+    def test_colours_are_readable(self):
+        self.assertAlmostEqual(self.contrast("#000000", "#FFFFFF"), 21)
+        text = [("Ink", ("Window", "Sidebar", "Card", "Selected", "Hover", "Field", "Fill", "FillHover", "FillPressed")),
+                ("Muted", ("Window", "Sidebar", "Card", "Selected")), ("OnAccent", ("AccentFill", "AccentHover", "AccentPressed")),
+                ("AccentText", ("Card",)), ("Good", ("Card",)), ("Warn", ("Card",))]
+        lines = [("Focus", ("Window", "Card", "Sidebar")), ("FieldLine", ("Window", "Card")), ("Thumb", ("Window", "Card", "Sidebar"))]
+        for name in ("Light", "Dark"):
+            colours = p.PALETTES[name]
+            for pairs, least in ((text, 4.5), (lines, 3)):
+                for front, backs in pairs:
+                    for back in backs:
+                        with self.subTest(palette=name, front=front, back=back):
+                            self.assertGreaterEqual(self.contrast(colours[front], colours[back]), least)
+
+    def test_palette_follows_desktop(self):
+        for expected, theme, scheme, prefer_dark in (
+                ("Light", "Yaru", "default", False), ("Light", "Yaru", "prefer-light", False), ("Light", "", "", False), ("Light", "Darkroom", "default", False),
+                ("Dark", "Yaru", "prefer-dark", False), ("Dark", "Yaru-dark", "default", False), ("Dark", "Yaru-blue-dark", "", False),
+                ("Dark", "Adwaita:dark", "", False), ("Dark", "Adwaita", "default", True),
+                ("Contrast", "HighContrast", "default", False), ("Contrast", "HighContrastInverse", "prefer-dark", True),
+                ("Contrast", "High-Contrast", "", False), ("Contrast", "high contrast", "prefer-dark", False)):
+            with self.subTest(theme=theme, scheme=scheme, prefer_dark=prefer_dark):
+                self.assertEqual(p.palette_name(theme, scheme, prefer_dark), expected)
+
+    def test_css_is_complete(self):
+        for name, palette in p.PALETTES.items():
+            with self.subTest(palette=name):
+                css = p.theme_css(name)
+                defined = re.findall(r"^@define-color pcb_(\w+) [^;]+;$", css, re.M)
+                self.assertEqual(defined, list(palette))
+                self.assertEqual(set(re.findall(r"@pcb_(\w+)", css)) - set(defined), set())
+                self.assertNotIn("$", css)
+                depth = 0
+                for c in css:       # GTK 3 的樣式沒有巢狀規則，所以深度只會是 0 或 1
+                    depth += (c == "{") - (c == "}")
+                    self.assertIn(depth, (0, 1))
+                self.assertEqual(depth, 0)
 
 
 if __name__ == "__main__":

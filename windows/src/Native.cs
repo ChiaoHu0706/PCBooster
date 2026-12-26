@@ -140,6 +140,26 @@ namespace PCBooster
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool SpiAnimation(uint action, uint param, ref ANIMATIONINFO info, uint flags);
 
+        // ---------- 視窗外觀 ----------
+        internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_CAPTION_COLOR = 35, DWMWA_SYSTEMBACKDROP_TYPE = 38;
+        internal const int DWMWA_COLOR_DEFAULT = -1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MARGINS { public int left, right, top, bottom; }
+
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+
+        /// <summary>只影響外觀，Windows 版本不支援時傳回 false，不當成錯誤。</summary>
+        internal static bool SetWindowAttribute(IntPtr hwnd, int attribute, int value) { return DwmSetWindowAttribute(hwnd, attribute, ref value, 4) >= 0; }
+
+        /// <summary>-1 表示把視窗材質延伸到整個內容區，0 表示恢復原狀。</summary>
+        internal static bool ExtendFrame(IntPtr hwnd, int size)
+        {
+            var m = new MARGINS { left = size, right = size, top = size, bottom = size };
+            return DwmExtendFrameIntoClientArea(hwnd, ref m) >= 0;
+        }
+
         // ---------- GPU 硬體排程的實際狀態 ----------
         [StructLayout(LayoutKind.Sequential)]
         private struct D3DKMT_ADAPTERINFO { public uint hAdapter; public uint luidLow; public int luidHigh; public uint sources; public int precise; }
