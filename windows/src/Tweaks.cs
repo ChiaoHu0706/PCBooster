@@ -375,6 +375,68 @@ namespace PCBooster
             if (Read() != snapshot["mode"]) Set(snapshot["mode"]);
         }
     }
+    /// <summary>
+    /// Windows 自動更新改為「有更新時先通知，由使用者決定何時下載安裝」。
+    /// 使用 Windows 官方的群組原則登錄值 AUOptions = 2，位於 HKLM，需要系統管理員授權。
+    /// 不停用 Windows Update 服務：那樣會被系統自動修復，也會讓 Microsoft Store 等功能出錯。
+    /// </summary>
+    public class UpdateNotifyTweak : Tweak
+    {
+        public const string Key = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+        public const string NotifyValue = "2";
+
+        private static string ReadDword(RegistryKey root, string path, string name)
+        {
+            using (var key = root.OpenSubKey(path))
+            {
+                object v = key == null ? null : key.GetValue(name);
+                return v is int ? ((int)v).ToString(CultureInfo.InvariantCulture) : null;
+            }
+        }
+
+        private static string Edition()
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                return key == null ? null : key.GetValue("EditionID") as string;
+        }
+
+        /// <summary>依版本與目前的原則值判斷狀態。拆出來是為了不必動到真實登錄就能測試。</summary>
+        public static TweakState Evaluate(string edition, string auOptions, string noAutoUpdate)
+        {
+            if (edition != null && edition.StartsWith("Core", StringComparison.OrdinalIgnoreCase))
+                return new TweakState { Supported = false, Detail = "Windows 家用版不支援這項設定，請改用「設定」裡的暫停更新" };
+            if (noAutoUpdate == "1")
+                return new TweakState { Supported = false, Detail = "自動更新已被其他設定完全關閉，這裡不做變更" };
+            if (auOptions == NotifyValue) return new TweakState { On = true, Detail = "有更新時先通知，不會自動下載安裝" };
+            if (auOptions != null) return new TweakState { Detail = "已由其他原則設定更新方式（代碼 " + auOptions + "）" };
+            return new TweakState { Detail = "Windows 會自動下載並安裝更新" };
+        }
+
+        public override TweakState GetState()
+        {
+            return Evaluate(Edition(), ReadDword(Registry.LocalMachine, Key, "AUOptions"), ReadDword(Registry.LocalMachine, Key, "NoAutoUpdate"));
+        }
+
+        public override Dictionary<string, string> Capture()
+        {
+            return new Dictionary<string, string> { { "AUOptions", ReadDword(Registry.LocalMachine, Key, "AUOptions") } };
+        }
+
+        private static void Set(string value)
+        {
+            string target = "\"HKLM\\" + Key + "\" /v AUOptions";
+            if (value == null) Launcher.ElevatedReg("delete " + target + " /f");
+            else Launcher.ElevatedReg("add " + target + " /t REG_DWORD /d " + int.Parse(value, CultureInfo.InvariantCulture) + " /f");
+        }
+
+        public override void Apply() { Set(NotifyValue); }
+
+        public override void Restore(Dictionary<string, string> snapshot)
+        {
+            if (ReadDword(Registry.LocalMachine, Key, "AUOptions") != snapshot["AUOptions"]) Set(snapshot["AUOptions"]);
+        }
+    }
+
     /// <summary>還原紀錄。寫入採「先寫暫存檔再取代」，檔案損毀時停止動作而不是覆蓋掉。</summary>
     public class BackupStore
     {
@@ -513,6 +575,11 @@ namespace PCBooster
                 {
                     Id = "hags", Name = "硬體加速 GPU 排程", NeedsAdmin = true, NeedsRestart = true, SettingsUri = "ms-settings:display-advancedgraphics",
                     Description = "由顯示卡自己管理工作排程，可減輕 CPU 負擔。效果因遊戲與驅動而異，若變得不穩定請還原。"
+                },
+                new UpdateNotifyTweak
+                {
+                    Id = "update-notify", Name = "關閉 Windows 自動更新", NeedsAdmin = true, SettingsUri = "ms-settings:windowsupdate",
+                    Description = "改成有更新時只通知你，不會自己下載、安裝或重新開機，由你決定什麼時候更新。請記得定期手動安裝，尤其是安全性更新。公司管理的電腦可能被公司政策覆蓋。"
                 },
                 new RegistryTweak
                 {

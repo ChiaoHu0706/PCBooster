@@ -87,6 +87,7 @@ namespace PCBooster
                     Run("效能：登錄設定", RegistryTweaks);
                     Run("效能：失敗時復原", Rollback);
                     Run("效能：電源計畫", Power);
+                    Run("效能：Windows 自動更新", UpdatePolicy);
                     Run("開機啟動", StartupItems);
                     Run("檔案分析", Scanning);
                     Run("軟體與指令解析", Parsing);
@@ -337,6 +338,17 @@ namespace PCBooster
             m.Restore(t);
             api.Visible = new List<Guid> { PowerTweak.Balanced };
             Check("沒有高效能計畫時標示不支援", !t.GetState().Supported && Throws(delegate { m.Apply(t); }) != null);
+        }
+
+        private static void UpdatePolicy()
+        {
+            Check("沒有設定時顯示會自動更新", !UpdateNotifyTweak.Evaluate("Enterprise", null, null).On && UpdateNotifyTweak.Evaluate("Enterprise", null, null).Supported);
+            Check("設為 2 時視為已套用", UpdateNotifyTweak.Evaluate("Professional", "2", null).On);
+            Check("其他原則值不算已套用", !UpdateNotifyTweak.Evaluate("Professional", "4", "0").On);
+            Check("家用版不支援", !UpdateNotifyTweak.Evaluate("Core", null, null).Supported && !UpdateNotifyTweak.Evaluate("CoreSingleLanguage", null, null).Supported);
+            Check("已被完全關閉時不做變更", !UpdateNotifyTweak.Evaluate("Professional", null, "1").Supported);
+            var t = TweakManager.All().Single(delegate(Tweak x) { return x.Id == "update-notify"; });
+            Check("需要系統管理員授權且不列為建議", t.NeedsAdmin && !t.Recommended);
         }
 
         private static void StartupItems()
