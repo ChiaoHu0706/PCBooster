@@ -18,15 +18,20 @@ namespace PCBooster
     {
         private const int Capacity = 60, SecondsPerSample = 2;
         private const double Left = 34, Top = 8, Right = 10, Bottom = 20;
-        private static readonly Brush Series = Frozen(0x25, 0x7D, 0xE0, 255), Wash = Frozen(0x25, 0x7D, 0xE0, 26);
-        private static readonly Brush Ink = Frozen(0x5B, 0x66, 0x72, 255), Strong = Frozen(0x1B, 0x24, 0x30, 255), Surface = Frozen(255, 255, 255, 255);
-        private static readonly Pen Grid = FrozenPen(Frozen(0xE3, 0xE7, 0xEB, 255), 1), Line = FrozenPen(Series, 2), Cross = FrozenPen(Ink, 1);
+        private static readonly Brush Ink = Frozen(0x6C, 0x6C, 0x70, 255), Strong = Frozen(0x1C, 0x1C, 0x1E, 255), Surface = Frozen(255, 255, 255, 255);
+        private static readonly Pen Grid = FrozenPen(Frozen(0xE5, 0xE5, 0xEA, 255), 1), Cross = FrozenPen(Ink, 1);
         private double? _mouse;
 
         public static readonly DependencyProperty ValuesProperty = DependencyProperty.Register("Values", typeof(double[]), typeof(HistoryChart),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
         public double[] Values { get { return (double[])GetValue(ValuesProperty); } set { SetValue(ValuesProperty, value); } }
+
+        public static readonly DependencyProperty ColorProperty = DependencyProperty.Register("Color", typeof(Color), typeof(HistoryChart),
+            new FrameworkPropertyMetadata(Color.FromRgb(0x00, 0x66, 0xE0), FrameworkPropertyMetadataOptions.AffectsRender));
+
+        /// <summary>折線的顏色，底下的填色用同一色的淡色。</summary>
+        public Color Color { get { return (Color)GetValue(ColorProperty); } set { SetValue(ColorProperty, value); } }
 
         private static Brush Frozen(byte r, byte g, byte b, byte a) { var x = new SolidColorBrush(Color.FromArgb(a, r, g, b)); x.Freeze(); return x; }
         private static Pen FrozenPen(Brush b, double w)
@@ -49,6 +54,9 @@ namespace PCBooster
         {
             double w = ActualWidth - Left - Right, h = ActualHeight - Top - Bottom;
             if (w <= 0 || h <= 0) return;
+            var c = Color;
+            Brush Series = Frozen(c.R, c.G, c.B, 255), Wash = Frozen(c.R, c.G, c.B, 26);
+            Pen Line = FrozenPen(Series, 2);
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
             foreach (int v in new[] { 0, 50, 100 })
             {
@@ -100,6 +108,62 @@ namespace PCBooster
                 dc.DrawRoundedRectangle(Surface, Grid, new Rect(x, Top, tip.Width + 12, tip.Height + 6), 4, 4);
                 dc.DrawText(tip, new Point(x + 6, Top + 3));
             }
+        }
+    }
+
+    /// <summary>iOS 風格的圓環，中間顯示文字。數值 0 到 100。</summary>
+    public class Ring : FrameworkElement
+    {
+        private static readonly Pen Track = MakePen(Color.FromRgb(0xE5, 0xE5, 0xEA));
+
+        public static readonly DependencyProperty ValueProperty = DependencyProperty.Register("Value", typeof(double), typeof(Ring),
+            new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        public static readonly DependencyProperty ColorProperty = DependencyProperty.Register("Color", typeof(Color), typeof(Ring),
+            new FrameworkPropertyMetadata(Color.FromRgb(0x00, 0x66, 0xE0), FrameworkPropertyMetadataOptions.AffectsRender));
+        public static readonly DependencyProperty TextProperty = DependencyProperty.Register("Text", typeof(string), typeof(Ring),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public double Value { get { return (double)GetValue(ValueProperty); } set { SetValue(ValueProperty, value); } }
+        public Color Color { get { return (Color)GetValue(ColorProperty); } set { SetValue(ColorProperty, value); } }
+        public string Text { get { return (string)GetValue(TextProperty); } set { SetValue(TextProperty, value); } }
+
+        private static Pen MakePen(Color c)
+        {
+            var p = new Pen(new SolidColorBrush(c), 1) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            return p;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double size = Math.Min(ActualWidth, ActualHeight);
+            if (size <= 0) return;
+            double thick = Math.Max(4, size * 0.12), r = (size - thick) / 2;
+            var center = new Point(ActualWidth / 2, ActualHeight / 2);
+            var track = Track.Clone(); track.Thickness = thick;
+            dc.DrawEllipse(null, track, center, r, r);
+
+            double v = Math.Max(0, Math.Min(99.9, Value));
+            if (v > 0.5)
+            {
+                double a = v / 100 * 2 * Math.PI;
+                var start = new Point(center.X, center.Y - r);
+                var end = new Point(center.X + r * Math.Sin(a), center.Y - r * Math.Cos(a));
+                var arc = new StreamGeometry();
+                using (var g = arc.Open())
+                {
+                    g.BeginFigure(start, false, false);
+                    g.ArcTo(end, new Size(r, r), 0, v > 50, SweepDirection.Clockwise, true, false);
+                }
+                var pen = MakePen(Color); pen.Thickness = thick;
+                dc.DrawGeometry(null, pen, arc);
+            }
+
+            string text = Text;
+            if (string.IsNullOrEmpty(text) || !text.EndsWith("%") || text.Length > 5) text = "—";
+            var face = new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI, Microsoft JhengHei UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+            var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size * 0.24,
+                new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x1E)), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(ft, new Point(center.X - ft.Width / 2, center.Y - ft.Height / 2));
         }
     }
 
@@ -196,7 +260,7 @@ namespace PCBooster
             {
                 if (!first)
                 {
-                    MessageBox.Show("PCBooster 已經在執行了。", "PCBooster", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show("PCBooster 已經在執行了。請點右下角工作列上的 PCBooster 圖示開啟。", "PCBooster", MessageBoxButton.OK, MessageBoxImage.Information);
                     return 0;
                 }
                 try
@@ -207,7 +271,9 @@ namespace PCBooster
                         Report(e.Exception);
                         e.Handled = true;
                     };
-                    return app.Run(MainWindowFactory.Create(MainWindowFactory.RealModel));
+                    var window = MainWindowFactory.Create(MainWindowFactory.RealModel);
+                    using (new TrayWidget(window, (MainViewModel)window.DataContext))
+                        return app.Run(window);
                 }
                 catch (Exception ex)
                 {

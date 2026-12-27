@@ -118,6 +118,8 @@ namespace PCBooster
             Apply = new Command(delegate { apply(this); }, idle);
             Restore = new Command(delegate { restore(this); }, idle);
             Settings = new Command(delegate { open(t.SettingsUri); });
+            // 開關：目前是開啟就還原，關閉就套用。
+            Toggle = new Command(delegate(object o) { if (On) restore(this); else apply(this); }, delegate(object o) { return idle() && (On ? CanRestore : CanApply); });
         }
 
         public string Name { get { return Tweak.Name; } }
@@ -136,6 +138,7 @@ namespace PCBooster
         public ICommand Apply { get; private set; }
         public ICommand Restore { get; private set; }
         public ICommand Settings { get; private set; }
+        public ICommand Toggle { get; private set; }
     }
 
     public class StartupVm : Observable
@@ -440,6 +443,10 @@ namespace PCBooster
         public string DiskText { get; private set; }
         public string DiskDetail { get; private set; }
         public double DiskPercent { get; private set; }
+        /// <summary>給圓環與工作列圖示用的數值。讀不到 GPU 時為 0。</summary>
+        public double CpuPercent { get; private set; }
+        public double GpuPercent { get; private set; }
+        public string TopProcessText { get; private set; }
 
         private void SampleLoop()
         {
@@ -493,6 +500,12 @@ namespace PCBooster
             DiskText = Format.Bytes(s.DiskFree) + " 可用";
             DiskDetail = s.DiskName + " 共 " + Format.Bytes(s.DiskTotal);
             Raise("CpuText", "CpuDetail", "CpuHistory", "GpuText", "GpuDetail", "GpuHistory", "MemoryText", "MemoryDetail", "MemoryPercent", "DiskText", "DiskDetail", "DiskPercent");
+
+            var top = s.Processes.OrderByDescending(delegate(ProcessGroup p) { return p.Cpu; }).FirstOrDefault();
+            TopProcessText = top == null ? "" : "最耗 CPU：" + top.Name + "（" + top.Cpu.ToString("0") + "%）";
+            GpuPercent = s.Gpu.Load.HasValue ? s.Gpu.Load.Value : 0;
+            CpuPercent = s.CpuLoad;
+            Raise("TopProcessText", "GpuPercent", "CpuPercent");
 
             TopProcesses.Clear();
             foreach (var g in s.Processes.OrderByDescending(delegate(ProcessGroup p) { return p.Cpu; }).ThenByDescending(delegate(ProcessGroup p) { return p.Memory; }).Take(6))

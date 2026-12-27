@@ -70,11 +70,11 @@ using System.Runtime.Versioning;
 "@ | Set-Content $info -Encoding UTF8
 
 $refs = 'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll', 'System.Xaml.dll',
-        'System.Management.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll' | ForEach-Object { '/r:' + (Join-Path $fx $_) }
+        'System.Management.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll' | ForEach-Object { '/r:' + (Join-Path $fx $_) }
 $src = Join-Path $here 'src'
 $common = @('/nologo', '/codepage:65001', '/platform:x64', '/optimize+', '/warnaserror+', '/utf8output',
     "/win32icon:$icon", "/win32manifest:$src\app.manifest", "/resource:$src\MainWindow.xaml,MainWindow.xaml",
-    "/resource:$src\ConfirmDialog.xaml,ConfirmDialog.xaml", "/resource:$icon,app.ico") + $refs
+    "/resource:$src\ConfirmDialog.xaml,ConfirmDialog.xaml", "/resource:$src\TrayFlyout.xaml,TrayFlyout.xaml", "/resource:$icon,app.ico") + $refs
 
 $exe = Join-Path $dist 'PCBooster.exe'
 & $csc @common /target:winexe "/out:$exe" "$src\*.cs" $info

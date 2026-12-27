@@ -598,6 +598,14 @@ namespace PCBooster
             Shoot(w, "6-software");
             vm.SelectedPage = 7; Shoot(w, "7-hardware");
             vm.SelectedPage = 8; Shoot(w, "8-maintenance");
+            var fly = (Window)MainWindowFactory.Load("TrayFlyout.xaml");
+            fly.DataContext = vm;
+            fly.WindowStartupLocation = WindowStartupLocation.Manual;
+            fly.Left = -5000; fly.Top = 0; fly.ShowActivated = false;
+            fly.Show();
+            Shoot(fly, "10-tray-flyout");
+            Check("工作列卡片可載入，有開啟主視窗的按鈕", fly.FindName("Open") != null && vm.TopProcessText != null);
+            fly.Close();
             vm.SelectedPage = 0; w.Width = 900; w.Height = 600; Shoot(w, "9-small-overview");
             vm.SelectedPage = 2; Shoot(w, "9-small-tweaks");
             Check("沒有資料繫結錯誤", errors.Lines.Count == 0);
