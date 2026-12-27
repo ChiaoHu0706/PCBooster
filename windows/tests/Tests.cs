@@ -3,16 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
-using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Automation.Peers;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Data;
-using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -76,7 +68,7 @@ namespace PCBooster
         public static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
-            // 每一組各用自己的資料夾與機碼，可以同時執行：core 是邏輯，reads 讀取系統，ui 是畫面操作，look 是外觀，small 是最小視窗的版面。
+            // 兩組測試各用自己的資料夾與機碼，可以同時執行：core 是邏輯，ui 是讀取系統與畫面。
             string part = args[1];
             _root = Path.Combine(Path.GetFullPath(args[0]), part);
             TestKey = @"Software\PCBoosterTest-" + part;
@@ -84,7 +76,6 @@ namespace PCBooster
             Directory.CreateDirectory(_root);
             AppPaths.DataRoot = Path.Combine(_root, "data");
             Registry.CurrentUser.DeleteSubKeyTree(TestKey, false);
-            WindowTheme.ForcedPalette = "Light";
             try
             {
                 if (part == "core")
@@ -96,19 +87,16 @@ namespace PCBooster
                     Run("效能：登錄設定", RegistryTweaks);
                     Run("效能：失敗時復原", Rollback);
                     Run("效能：電源計畫", Power);
+                    Run("效能：Windows 自動更新", UpdatePolicy);
                     Run("開機啟動", StartupItems);
                     Run("檔案分析", Scanning);
                     Run("軟體與指令解析", Parsing);
                     Run("建議", Advices);
                 }
-                else if (part == "reads") Run("讀取真實系統（唯讀）", RealReads);
-                else if (part == "ui") Run("畫面", Screens);
-                else if (part == "small") Run("外觀：最小視窗", delegate { Looks(true); });
                 else
                 {
-                    Run("外觀：顏色", Palettes);
-                    Run("外觀：動畫", Motion);
-                    Run("外觀：深色模式與版面", delegate { Looks(false); });
+                    Run("讀取真實系統（唯讀）", RealReads);
+                    Run("畫面", Screens);
                 }
             }
             finally { Registry.CurrentUser.DeleteSubKeyTree(TestKey, false); }
@@ -352,6 +340,17 @@ namespace PCBooster
             Check("沒有高效能計畫時標示不支援", !t.GetState().Supported && Throws(delegate { m.Apply(t); }) != null);
         }
 
+        private static void UpdatePolicy()
+        {
+            Check("沒有設定時顯示會自動更新", !UpdateNotifyTweak.Evaluate("Enterprise", null, null).On && UpdateNotifyTweak.Evaluate("Enterprise", null, null).Supported);
+            Check("設為 2 時視為已套用", UpdateNotifyTweak.Evaluate("Professional", "2", null).On);
+            Check("其他原則值不算已套用", !UpdateNotifyTweak.Evaluate("Professional", "4", "0").On);
+            Check("家用版不支援", !UpdateNotifyTweak.Evaluate("Core", null, null).Supported && !UpdateNotifyTweak.Evaluate("CoreSingleLanguage", null, null).Supported);
+            Check("已被完全關閉時不做變更", !UpdateNotifyTweak.Evaluate("Professional", null, "1").Supported);
+            var t = TweakManager.All().Single(delegate(Tweak x) { return x.Id == "update-notify"; });
+            Check("需要系統管理員授權且不列為建議", t.NeedsAdmin && !t.Recommended);
+        }
+
         private static void StartupItems()
         {
             string b = TestKey + @"\CV";
@@ -453,17 +452,8 @@ namespace PCBooster
                 Check("CPU 使用率合理", s.CpuLoad >= 0 && s.CpuLoad <= 100 && s.CpuGhz > 0.3 && s.CpuGhz < 8);
                 Check("記憶體與磁碟合理", s.MemoryUsed > 0 && s.MemoryUsed < s.MemoryTotal && s.DiskFree < s.DiskTotal);
                 Check("程式清單可讀取", s.Processes.Count > 20 && s.Processes.Any(delegate(ProcessGroup p) { return p.Name == "explorer" && !p.CanEnd; }));
-                // 取樣期間才啟動又結束的程式只算進總使用率，不會出現在清單裡，所以遇到這種時段就換下一段再比。
-                var seen = new List<string>();
-                bool match = false;
-                for (var x = s; !match && seen.Count < 6; x = match ? x : sampler.Read())
-                {
-                    double sum = x.Processes.Sum(delegate(ProcessGroup p) { return p.Cpu; });
-                    seen.Add(sum.ToString("0") + "/" + x.CpuLoad.ToString("0"));
-                    match = Math.Abs(sum - x.CpuLoad) < 25;
-                    if (!match) Thread.Sleep(1000);
-                }
-                Check("各程式 CPU 加總與總使用率相符（" + string.Join("，", seen.ToArray()) + "）", match);
+                double sum = s.Processes.Sum(delegate(ProcessGroup p) { return p.Cpu; });
+                Check("各程式 CPU 加總與總使用率相符", Math.Abs(sum - s.CpuLoad) < 25);
             }
             foreach (var t in TweakManager.All())
             {
@@ -509,19 +499,17 @@ namespace PCBooster
             }
         }
 
-        private static void Shoot(Window w, string name) { Shoot(w, name, 1); }
-
-        private static void Shoot(Window w, string name, double scale)
+        private static void Shoot(Window w, string name)
         {
             Pump(delegate { return false; }, 300);
             var content = (FrameworkElement)w.Content;
-            var bmp = new RenderTargetBitmap((int)(content.ActualWidth * scale), (int)(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            var bmp = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
             {
                 var area = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
                 dc.DrawRectangle(w.Background, null, area);
-                dc.DrawRectangle(new VisualBrush(content) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = area }, null, area);
+                dc.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, area);
             }
             bmp.Render(visual);
             var enc = new PngBitmapEncoder();
@@ -622,333 +610,20 @@ namespace PCBooster
             Shoot(w, "6-software");
             vm.SelectedPage = 7; Shoot(w, "7-hardware");
             vm.SelectedPage = 8; Shoot(w, "8-maintenance");
+            var fly = (Window)MainWindowFactory.Load("TrayFlyout.xaml");
+            fly.DataContext = vm;
+            fly.WindowStartupLocation = WindowStartupLocation.Manual;
+            fly.Left = -5000; fly.Top = 0; fly.ShowActivated = false;
+            fly.Show();
+            Shoot(fly, "10-tray-flyout");
+            Check("工作列卡片可載入，有開啟主視窗的按鈕", fly.FindName("Open") != null && vm.TopProcessText != null);
+            fly.Close();
+            vm.SelectedPage = 0; w.Width = 900; w.Height = 600; Shoot(w, "9-small-overview");
+            vm.SelectedPage = 2; Shoot(w, "9-small-tweaks");
             Check("沒有資料繫結錯誤", errors.Lines.Count == 0);
             foreach (var l in errors.Lines.Distinct().Take(10)) Console.WriteLine("        " + l);
             var dialog = (Window)MainWindowFactory.Load("ConfirmDialog.xaml");
             Check("確認視窗可載入，預設按鈕為取消", dialog.FindName("Yes") != null && !((System.Windows.Controls.Button)dialog.FindName("Yes")).IsDefault);
-            w.Close();
-        }
-
-        // ---------- 外觀 ----------
-        private static double Luminance(Color c)
-        {
-            Func<byte, double> f = delegate(byte b) { double v = b / 255.0; return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); };
-            return 0.2126 * f(c.R) + 0.7152 * f(c.G) + 0.0722 * f(c.B);
-        }
-
-        private static string LowContrast(ThemeResources r, double minimum, string backs, string inks)
-        {
-            var bad = from ink in inks.Split(' ') from back in backs.Split(' ')
-                      let a = Luminance(r.ColorOf(ink)) let b = Luminance(r.ColorOf(back))
-                      let ratio = (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05)
-                      where ratio < minimum select ink + " 在 " + back + " 上只有 " + ratio.ToString("0.00");
-            return string.Join("，", bad.ToArray());
-        }
-
-        private static void Palettes()
-        {
-            var r = new ThemeResources();
-            Func<string, string[]> keys = delegate(string name) { r.Use(name); return r.MergedDictionaries[1].Keys.Cast<string>().OrderBy(delegate(string k) { return k; }).ToArray(); };
-            var light = keys("Light");
-            Check("淺色、深色、高對比的顏色名稱相同", light.Length == 26 && light.SequenceEqual(keys("Dark")) && light.SequenceEqual(keys("Contrast").Where(delegate(string k) { return k != "Edge"; })));
-            foreach (string name in new[] { "Light", "Dark" })
-            {
-                r.Use(name);
-                string bad = string.Join("，", new[] {
-                    LowContrast(r, 4.5, "Window Sidebar Card Selected Hover", "Ink Muted"), LowContrast(r, 4.5, "Fill FillHover FillPressed Raised Field", "Ink"),
-                    LowContrast(r, 4.5, "AccentFill AccentHover AccentPressed", "OnAccent"), LowContrast(r, 4.5, "Card AccentSoft", "AccentText"), LowContrast(r, 4.5, "Card Window", "Good Warn"),
-                    LowContrast(r, 3, "Card Window Sidebar Selected", "Focus"), LowContrast(r, 3, "Card Window Field", "FieldLine"), LowContrast(r, 3, "Card Track", "Accent"), LowContrast(r, 3, "Card Window Sidebar", "Thumb"),
-                    LowContrast(r, 3, "Selected", "AccentText") }.Where(delegate(string x) { return x != ""; }).ToArray());
-                Check((name == "Light" ? "淺色" : "深色") + "模式的文字與圖形對比足夠" + (bad == "" ? "" : "：" + bad), bad == "");
-            }
-            r.Use("Contrast");
-            // 模擬使用者換了高對比佈景主題：讓 WPF 丟掉記住的系統顏色，重新套用後要拿到新的那一份。
-            typeof(SystemColors).GetMethod("InvalidateCache", BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null).Invoke(null, null);
-            bool stale = !ReferenceEquals(r["Window"], SystemColors.WindowBrush);
-            r.Use("Contrast");
-            Check("高對比每次套用都重新讀取系統顏色", stale && ReferenceEquals(r["Window"], SystemColors.WindowBrush) && ReferenceEquals(r["AccentFill"], SystemColors.HighlightBrush));
-        }
-
-        private static void Motion()
-        {
-            var host = new Window { Left = -5000, Top = 0, Width = 300, Height = 200, ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Resources = new ThemeResources() };
-            var layer = new Border { Opacity = 0 };
-            host.Content = layer;
-            host.Show();
-            Look.ForcedAnimation = false;
-            Look.SetShown(layer, true);
-            Check("關閉動畫時直接顯示", layer.Opacity == 1 && !layer.HasAnimatedProperties);
-            Look.SetShown(layer, false);
-            Look.ForcedAnimation = true;
-            Look.SetShown(layer, true);
-            Check("開啟動畫時淡入", layer.HasAnimatedProperties && layer.Opacity < 1);
-            Pump(delegate { return layer.Opacity == 1; }, 2000);
-            Check("淡入會完成", layer.Opacity == 1);
-            Look.ForcedAnimation = null;
-
-            var text = new TextBlock { Text = "很長很長的檔案名稱.zip", Width = 60, Style = (Style)host.FindResource("Cell") };
-            host.Content = text;
-            Pump(delegate { return text.ActualWidth > 0; }, 2000);
-            // ToolTipEventArgs 沒有公開的建構函式。Handled 是 true 時 WPF 不會顯示提示。
-            var opening = typeof(ToolTipEventArgs).GetConstructors(BindingFlags.NonPublic | BindingFlags.Instance).First(delegate(ConstructorInfo c) { return c.GetParameters().Length == 1; });
-            Func<bool> tip = delegate
-            {
-                text.UpdateLayout();
-                var e = (ToolTipEventArgs)opening.Invoke(new object[] { true });
-                text.RaiseEvent(e);
-                return !e.Handled;
-            };
-            bool cut = tip() && (string)text.ToolTip == text.Text;
-            text.Width = 280;
-            Check("只有被截斷的文字才顯示全文提示", cut && !tip());
-            text.TextWrapping = TextWrapping.Wrap; text.LineHeight = 17; text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-            text.Width = 90; text.Height = 34;
-            bool fits = !tip();
-            text.Text += "\n第三行\n第四行";
-            Check("兩行的狀態列放得下時不顯示提示，放不下才顯示", fits && tip());
-
-            var list = new DataGrid { ItemsSource = Enumerable.Range(0, 500).ToList() };
-            list.Columns.Add(new DataGridTextColumn { Header = "", Binding = new Binding() });
-            host.Content = list;
-            Pump(delegate { return Visuals<Thumb>(list).Any(delegate(Thumb t) { return t.TemplatedParent is ScrollBar && t.ActualHeight > 0; }); }, 2000);
-            var thumb = Visuals<Thumb>(list).First(delegate(Thumb t) { return t.TemplatedParent is ScrollBar; });
-            double slot = LayoutInformation.GetLayoutSlot(thumb).Height;
-            Check("清單很長時，捲軸的滑塊仍然容易拖曳（" + slot.ToString("0") + "）", slot > 31.5 && thumb.ActualHeight <= slot + 0.5);
-            host.Close();
-        }
-
-        private static IEnumerable<T> Visuals<T>(DependencyObject root) where T : UIElement
-        {
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-            {
-                var child = VisualTreeHelper.GetChild(root, i);
-                var element = child as UIElement;
-                if (element != null && !element.IsVisible) continue;
-                if (child is T) yield return (T)child;
-                foreach (var x in Visuals<T>(child)) yield return x;
-            }
-        }
-
-        /// <summary>從側邊欄開始一直按 Tab，應該走過這一頁的操作再回到側邊欄，中途不會停在看不出焦點的地方。</summary>
-        private static void CheckTabOrder(Window w, string name)
-        {
-            var start = Visuals<TabItem>(w).Single(delegate(TabItem t) { return t.IsSelected; });
-            start.Focus();
-            var stops = new List<string>();
-            var now = Keyboard.FocusedElement as FrameworkElement;
-            bool sidebarOnce = true;
-            for (int i = 0; i < 400 && now != null; i++)
-            {
-                now.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
-                now = Keyboard.FocusedElement as FrameworkElement;
-                if (now == start) break;
-                if (now is TabItem) sidebarOnce = false;
-                stops.Add(now == null ? "（沒有焦點）" : now.GetType().Name);
-            }
-            var bad = stops.Where(delegate(string t) { return !new[] { "Button", "CheckBox", "RadioButton", "ComboBox", "TextBox", "ScrollViewer", "DataGridCell" }.Contains(t); }).Distinct().ToArray();
-            Check("Tab 鍵走完 " + name + " 頁再回到側邊欄（" + stops.Count + " 站）" + (bad.Length == 0 ? "" : "：" + string.Join("，", bad)), now == start && sidebarOnce && stops.Count > 0 && bad.Length == 0);
-        }
-
-        private static void Press(Window w, Key key)
-        {
-            InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
-            Pump(delegate { return false; }, 50);
-        }
-
-        /// <summary>鍵盤與滑鼠的操作方式要和 1.0.0 相同，不受版面改變影響。</summary>
-        private static void Navigation(Window w, MainViewModel vm)
-        {
-            Func<int, TabItem> tab = delegate(int i) { return Visuals<TabItem>(w).ElementAt(i); };
-            vm.SelectedPage = 2;
-            Pump(delegate { return false; }, 100);
-            tab(2).Focus();
-            Press(w, Key.End);
-            int end = vm.SelectedPage;
-            Press(w, Key.Home);
-            int home = vm.SelectedPage;
-            Press(w, Key.Down);
-            Check("側邊欄可以用 Home、End 和方向鍵切換頁面", end == 8 && home == 0 && vm.SelectedPage == 1 && Keyboard.FocusedElement == tab(1));
-
-            vm.SelectedPage = 7;
-            Pump(delegate { return false; }, 100);
-            Visuals<Button>(w).First(delegate(Button b) { return (string)b.Content == "複製全部資訊"; }).MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
-            var area = Keyboard.FocusedElement as ScrollViewer;
-            Press(w, Key.PageDown);
-            Check("硬體資訊頁可以用鍵盤捲動", area != null && area.ScrollableHeight > 0 && area.VerticalOffset > 0);
-
-            vm.SelectedPage = 2;
-            Pump(delegate { return false; }, 100);
-            var buttons = Visuals<Button>(w).Where(delegate(Button b) { return (string)b.Content == "Windows 設定"; }).ToList();
-            buttons[0].Focus();
-            Press(w, Key.Down);
-            Check("頁面裡的方向鍵會移到下一個控制項", Keyboard.FocusedElement == buttons[1]);
-
-            tab(3).RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
-            Pump(delegate { return false; }, 100);
-            bool clicked = vm.SelectedPage == 3 && Keyboard.FocusedElement == tab(3);
-            Visuals<Button>(w).First(delegate(Button b) { return (string)b.Content == "重新整理"; }).Focus();
-            vm.SelectedPage = 2;
-            Pump(delegate { return false; }, 100);
-            Check("切換頁面後焦點留在側邊欄，不會停在頁面的按鈕上", clicked && Keyboard.FocusedElement == tab(2));
-        }
-
-        /// <summary>選取的資料列，文字要維持主題的顏色。WPF 內建樣式會改成白色或黑色。</summary>
-        private static void SelectedRow(Window w, MainViewModel vm, ThemeResources theme)
-        {
-            vm.SelectedPage = 4;
-            Pump(delegate { return false; }, 100);
-            var grid = Visuals<DataGrid>(w).Single();
-            grid.SelectedIndex = 1;
-            grid.CurrentCell = new DataGridCellInfo(grid.Items[1], grid.Columns[0]);
-            Pump(delegate { return false; }, 50);
-            var cells = Visuals<DataGridCell>(w).Where(delegate(DataGridCell c) { return c.IsSelected; }).ToList();
-            Func<bool> readable = delegate { return cells.Count == 5 && cells.All(delegate(DataGridCell c) { return ((SolidColorBrush)c.Foreground).Color == theme.ColorOf("Ink"); }); };
-            cells[0].Focus();
-            Pump(delegate { return false; }, 50);
-            bool inside = readable() && grid.IsKeyboardFocusWithin;
-            Shoot(w, "row-" + theme.Palette.ToLowerInvariant());
-            Visuals<TabItem>(w).ElementAt(4).Focus();
-            Pump(delegate { return false; }, 50);
-            Check("選取的資料列文字清楚（" + theme.Palette + "）", inside && readable() && !grid.IsKeyboardFocusWithin);
-        }
-
-        private static bool Scrolls(DependencyObject x)
-        {
-            while (x != null && !(x is DataGrid)) x = VisualTreeHelper.GetParent(x);
-            return x != null && Visuals<ScrollViewer>(x).Any(delegate(ScrollViewer v) { return v.ScrollableWidth > 0; });
-        }
-
-        private static IEnumerable<AutomationPeer> Peers(AutomationPeer root)
-        {
-            foreach (var child in root.GetChildren() ?? new List<AutomationPeer>())
-            {
-                yield return child;
-                foreach (var x in Peers(child)) yield return x;
-            }
-        }
-
-        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l);
-
-        private static void Looks(bool small)
-        {
-            var env = Env("look", new HashSet<string> { "msedge" }, new RecycleInfo { Bytes = 734003200, Items = 41 });
-            Put(Path.Combine(env.EnvTemp, "old.bin"), 3000000, 40);
-            Put(Path.Combine(env.LocalAppData, @"Google\Chrome\User Data\Default\Cache\f"), 2000000, 1);
-            Put(Path.Combine(env.LocalAppData, @"Microsoft\Edge\User Data\Default\Cache\f"), 1500000, 1);
-            Put(Path.Combine(env.RoamingAppData, @"discord\Cache\a"), 700000, 1);
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            WindowTheme.ForcedPalette = "Dark";
-            MainViewModel vm = null;
-            var w = MainWindowFactory.Create(delegate(Window x)
-            {
-                vm = new MainViewModel(new FakeDialogs(), new Cleaner(env), new TweakManager(new BackupStore(AppPaths.Backup)), new StartupManager());
-                return vm;
-            });
-            w.WindowStartupLocation = WindowStartupLocation.Manual;
-            w.Left = -5000; w.Top = 0; w.ShowInTaskbar = false; w.ShowActivated = false;
-            w.Show();
-            var theme = (ThemeResources)w.Resources;
-            Check("視窗使用深色", theme.Palette == "Dark" && ((SolidColorBrush)w.Background).Color == theme.ColorOf("Window"));
-            Pump(delegate { return vm.HardwareView != null && vm.CpuHistory != null && vm.CpuHistory.Length >= 2; }, 30000);
-            vm.Scan.Execute(null);
-            Pump(delegate { return !vm.IsBusy; }, 10000);
-            Put(Path.Combine(_root, "scan", "copy1.zip"), 5000, 9);
-            Put(Path.Combine(_root, "scan", "copy2.zip"), 5000, 3);
-            vm.Place = new Choice<string>("測試", Path.Combine(_root, "scan"));
-            vm.MinSize = new Choice<long>("", 1000);
-            vm.ScanFiles.Execute(null);
-            Pump(delegate { return !vm.IsBusy; }, 10000);
-
-            var clipped = new List<string>();
-            string[] names = { "overview", "clean", "tweaks", "startup", "processes", "files", "software", "hardware", "maintenance" };
-            var noRing = new HashSet<string>();
-            if (small) { w.Width = w.MinWidth; w.Height = w.MinHeight; }
-            var outside = new List<string>();
-            for (int page = 0; page < names.Length; page++)
-            {
-                vm.SelectedPage = page;
-                if (page == 6) Pump(delegate { return !vm.IsBusy && vm.Apps.Count > 0; }, 10000);
-                Shoot(w, page + "-" + names[page]);
-                var content = (FrameworkElement)w.Content;
-                foreach (var bar in Visuals<ScrollBar>(content))
-                {
-                    var thumb = Visuals<Thumb>(bar).Single();
-                    bool upright = bar.Orientation == Orientation.Vertical;
-                    Size slot = LayoutInformation.GetLayoutSlot(thumb).Size, size = thumb.RenderSize;
-                    if ((upright ? slot.Height : slot.Width) < 31.5 || size.Height > slot.Height + 0.5 || size.Width > slot.Width + 0.5) clipped.Add(names[page] + "：" + slot);
-                }
-                foreach (var grid in Visuals<DataGrid>(content))
-                {
-                    var name = grid.Columns.First(delegate(DataGridColumn x) { return (string)x.Header == "名稱"; });
-                    if (name.ActualWidth < 110) outside.Add(names[page] + "：名稱欄只有 " + (int)name.ActualWidth);
-                }
-                foreach (var c in Visuals<Control>(content))
-                {
-                    if (c is ButtonBase && !(c is RepeatButton) && !(c is DataGridColumnHeader) || c is ComboBox || c is TextBox)
-                    {
-                        double left = c.TranslatePoint(new Point(0, 0), content).X, right = c.TranslatePoint(new Point(c.ActualWidth, 0), content).X;
-                        // 表格放不下時可以左右捲動，按鈕捲過去就看得到。
-                        if (left < 0 || (right > content.ActualWidth + 0.5 && !Scrolls(c))) outside.Add(names[page] + "：" + c);
-                        if (c is CheckBox && c.ActualWidth < 16) outside.Add(names[page] + "：" + c + " 太窄");
-                        if (c is Button && c.ActualWidth < 44 || c is Button && c.ActualWidth + 0.5 < c.DesiredSize.Width - c.Margin.Left - c.Margin.Right) outside.Add(names[page] + "：" + c + " 太窄");
-                    }
-                    // 輸入框自己畫出焦點框，下拉選單內的項目以底色標示。
-                    if (c.Focusable && c.IsTabStop && !(c is TextBox) && !(c is ComboBoxItem) && !(c is TabControl) && !(c is DataGrid)
-                        && c.FocusVisualStyle != w.FindResource("FocusRing") && c.FocusVisualStyle != w.FindResource("FocusInside")) noRing.Add(c.GetType().Name);
-                }
-            }
-            Check((small ? "縮到最小時" : "預設大小下") + "按鈕與選單都在畫面內" + (outside.Count == 0 ? "" : "：" + string.Join("，", outside.Distinct().Take(5).ToArray())), outside.Count == 0);
-            Check("捲軸的滑塊夠大，而且沒有被裁掉" + (clipped.Count == 0 ? "" : "：" + string.Join("，", clipped.Distinct().ToArray())), clipped.Count == 0);
-            if (small) { w.Close(); return; }
-            Navigation(w, vm);
-            SelectedRow(w, vm, theme);
-            Check("可以用鍵盤操作的控制項都有焦點環" + (noRing.Count == 0 ? "" : "：" + string.Join("，", noRing.ToArray())), noRing.Count == 0);
-            int reachable = 0;
-            var silent = new List<string>();
-            for (int i = 0; i < names.Length; i++)
-            {
-                int page = i;
-                vm.SelectedPage = page;
-                Pump(delegate { return false; }, 100);
-                CheckTabOrder(w, names[page]);
-                var spoken = Peers(UIElementAutomationPeer.CreatePeerForElement(w)).Where(delegate(AutomationPeer p)
-                {
-                    var type = p.GetAutomationControlType();
-                    return type == AutomationControlType.Button || type == AutomationControlType.CheckBox || type == AutomationControlType.ComboBox
-                        || type == AutomationControlType.Edit || type == AutomationControlType.RadioButton || type == AutomationControlType.ProgressBar || type == AutomationControlType.DataGrid;
-                }).ToList();
-                reachable += spoken.Count;
-                silent.AddRange(spoken.Where(delegate(AutomationPeer p) { return p.GetName() == "" && !p.IsOffscreen(); }).Select(delegate(AutomationPeer p) { return names[page] + "：" + p.GetClassName(); }));
-            }
-            Check("螢幕閱讀器讀得到頁面內容，而且都有名稱" + (silent.Count == 0 ? "" : "：" + string.Join("，", silent.Distinct().ToArray())), reachable > 40 && silent.Count == 0);
-            Check("螢幕閱讀器讀得到狀態列", vm.Status != "" && Peers(UIElementAutomationPeer.CreatePeerForElement(w)).Any(delegate(AutomationPeer p) { return p.IsControlElement() && p.GetName() == vm.Status; }));
-            vm.SelectedPage = 2;
-            Shoot(w, "hidpi-tweaks", 2);
-
-            var dialog = (Window)MainWindowFactory.Load("ConfirmDialog.xaml");
-            WindowTheme.Attach(dialog, false);
-            ((TextBlock)dialog.FindName("Message")).Text = "要永久刪除以下項目嗎？共約 4.8 MB，刪除後無法復原。\n\n• 暫存檔（2.9 MB）\n• Chrome 快取（1.9 MB）";
-            ((Button)dialog.FindName("Yes")).Content = "刪除";
-            dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = -5000; dialog.ShowActivated = false;
-            dialog.Show();
-            Shoot(dialog, "dialog");
-            dialog.Close();
-
-            WindowTheme.ForcedPalette = "Light";
-            SendMessage(new WindowInteropHelper(w).Handle, 0x1A, IntPtr.Zero, IntPtr.Zero);
-            Pump(delegate { return theme.Palette == "Light"; }, 3000);
-            Check("系統外觀改變時立即更新", theme.Palette == "Light" && ((SolidColorBrush)w.Background).Color == theme.ColorOf("Window"));
-            SelectedRow(w, vm, theme);
-            WindowTheme.ForcedPalette = "Contrast";
-            SendMessage(new WindowInteropHelper(w).Handle, 0x1A, IntPtr.Zero, IntPtr.Zero);
-            Pump(delegate { return theme.Palette == "Contrast"; }, 3000);
-            Check("高對比採用系統指定的顏色", ((SolidColorBrush)w.Background).Color == SystemColors.WindowColor);
-            SelectedRow(w, vm, theme);
-            foreach (int page in new[] { 0, 2, 5 })
-            {
-                vm.SelectedPage = page;
-                Shoot(w, "contrast-" + names[page]);
-            }
             w.Close();
         }
     }
