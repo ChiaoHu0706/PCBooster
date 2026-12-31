@@ -14,7 +14,7 @@ namespace PCBooster
 {
     /// <summary>
     /// 測試只會動到自己建立的資料夾，以及 HKCU\Software\PCBoosterTest 機碼。
-    /// 不會套用真實的系統設定、不會清空真實的資源回收筒，也不會要求系統管理員權限。
+    /// 不會套用真實的系統設定、不會清空真實的資源回收筒、不會停止真實的服務，也不會要求系統管理員權限。
     /// </summary>
     public static class Tests
     {
@@ -84,6 +84,8 @@ namespace PCBooster
                     Run("清理：清理紀錄", Logging);
                     Run("清理：瀏覽器與分類", CleanBrowser);
                     Run("清理：安全檢查", CleanSafety);
+                    Run("清理：Windows 更新下載暫存", CleanUpdates);
+                    Run("清理：停止與恢復更新服務", UpdateServices);
                     Run("效能：登錄設定", RegistryTweaks);
                     Run("效能：失敗時復原", Rollback);
                     Run("效能：電源計畫", Power);
@@ -235,6 +237,118 @@ namespace PCBooster
             string victim = Put(Path.Combine(env.EnvTemp, "photo.jpg"), 10, 100);
             c.Clean(Target("temp"), 1, TextWriter.Null, CancellationToken.None);
             Check("TEMP 變數指向一般資料夾時不清理", File.Exists(victim));
+        }
+
+        private static void CleanUpdates()
+        {
+            var running = new HashSet<string>();
+            var env = Env("wu", running, new RecycleInfo());
+            var cleaner = new Cleaner(env);
+            var target = Target("winupdate");
+            Check("沒有下載暫存資料夾時不顯示", !cleaner.IsPresent(target));
+
+            string sd = Path.Combine(_root, "wu", "SoftwareDistribution");
+            string cab = Put(Path.Combine(sd, @"Download\abc\a.cab"), 1000, 0), locked = Put(Path.Combine(sd, @"Download\b.cab"), 500, 40);
+            string history = Put(Path.Combine(sd, @"DataStore\DataStore.edb"), 100, 40);
+            env.UpdateDownload = sd;
+            Check("只接受 SoftwareDistribution 裡的 Download", !cleaner.IsPresent(target) && !Cleaner.IsUpdateRoot(@"C:\Windows\System32") && !Cleaner.IsUpdateRoot(@"C:\Windows\SoftwareDistribution\Download\.."));
+            env.UpdateDownload = Path.Combine(sd, "Download");
+            bool pending = false;
+            int calls = 0;
+            Func<string> work = delegate { File.Delete(cab); return null; };
+            env.UpdateRestartPending = delegate { return pending; };
+            env.EmptyUpdateDownload = delegate { calls++; return work(); };
+
+            var plan = cleaner.Scan(target, 7, CancellationToken.None);
+            Check("不論日期都列出，只算 Download 的內容", cleaner.IsPresent(target) && plan.Items == 2 && plan.Bytes == 1500 && plan.BlockedReason == null);
+            Check("預設不勾選", !target.Recommended);
+
+            running.Add("TiWorker");
+            Check("正在安裝更新時不清理", cleaner.Clean(target, 7, TextWriter.Null, CancellationToken.None).Message != null && calls == 0);
+            running.Clear();
+            pending = true;
+            Check("等待重新開機時不清理", cleaner.Clean(target, 7, TextWriter.Null, CancellationToken.None).Message.Contains("重新開機") && calls == 0);
+            pending = false;
+
+            var log = new StringWriter();
+            work = delegate { throw new UserException("停不下來"); };
+            Check("服務停不下來時回報原因並寫入紀錄", Throws(delegate { cleaner.Clean(target, 7, log, CancellationToken.None); }) == "停不下來" && log.ToString().Contains("停不下來") && File.Exists(cab));
+
+            work = delegate { File.Delete(cab); return "沒有恢復"; };
+            var r = cleaner.Clean(target, 7, log, CancellationToken.None);
+            Check("依實際刪除的檔案回報", r.Deleted == 1 && r.FreedBytes == 1000 && r.Skipped == 1 && r.Message == "沒有恢復" && log.ToString().Contains("略過（使用中）\t" + locked));
+            File.Delete(locked);
+            calls = 0;
+            cleaner.Clean(target, 7, TextWriter.Null, CancellationToken.None);
+            Check("沒有檔案時不要求授權", calls == 0);
+            Check("更新紀錄保留", File.Exists(history));
+        }
+
+        /// <summary>用假的 net 與 sc 執行真正的指令。假服務是否執行中，由資料夾裡有沒有「名稱.run」檔案表示。</summary>
+        private static void UpdateServices()
+        {
+            string b = Path.Combine(_root, "svc"), dl = Path.Combine(b, @"SoftwareDistribution\Download"), net = Path.Combine(b, "net.cmd"), sc = Path.Combine(b, "sc.cmd");
+            string outside = Put(Path.Combine(_root, "svc-outside", "keep.txt"), 10, 0);
+            Directory.CreateDirectory(b);
+            File.WriteAllText(net, "@echo off\r\n" +
+                "if exist \"%~dp0SoftwareDistribution\\Download\\a.cab\" (echo %1 %2 file>>\"%~dp0calls.txt\") else (echo %1 %2 empty>>\"%~dp0calls.txt\")\r\n" +
+                "if %1==stop if not exist \"%~dp0%2.stuck\" del \"%~dp0%2.run\"\r\n" +
+                "if %1==start if not exist \"%~dp0%2.dead\" echo x>\"%~dp0%2.run\"\r\n");
+            File.WriteAllText(sc, "@if exist \"%~dp0%2.run\" (echo STATE : 4 RUNNING) else (echo STATE : 1 STOPPED)\r\n");
+            var services = new[] { new UpdateService("One", "甲"), new UpdateService("Two", "乙"), new UpdateService("Three", "丙") };
+            Func<string, bool> has = delegate(string n) { return File.Exists(Path.Combine(b, n)); };
+            Func<string, string, string, int> run = delegate(string runTool, string scTool, string marks)
+            {
+                foreach (var f in Directory.GetFiles(b).Where(delegate(string x) { return !x.EndsWith(".cmd"); })) File.Delete(f);
+                foreach (var m in marks.Split(' ')) File.WriteAllText(Path.Combine(b, m), "");
+                // 上一輪如果沒有刪除，唯讀檔會留著，要先解除才能重新建立。
+                string stale = Path.Combine(dl, @"Install\sub\ro.exe");
+                if (File.Exists(stale)) File.SetAttributes(stale, FileAttributes.Normal);
+                Put(Path.Combine(dl, "a.cab"), 100, 0);
+                string hidden = Path.GetDirectoryName(Put(Path.Combine(dl, @"Install\sub\ro.exe"), 100, 0));
+                File.SetAttributes(Path.Combine(hidden, "ro.exe"), FileAttributes.ReadOnly);
+                File.SetAttributes(hidden, FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.System);
+                using (var p = Process.Start(new ProcessStartInfo(Launcher.System32("cmd.exe"), UpdateCache.Arguments(dl, services, runTool, scTool)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                {
+                    p.ErrorDataReceived += delegate { };
+                    p.BeginErrorReadLine();
+                    p.StandardOutput.ReadToEnd();
+                    p.WaitForExit();
+                    return p.ExitCode;
+                }
+            };
+            Func<int> left = delegate { return Directory.GetFileSystemEntries(dl).Length; };
+
+            int code = run(net, sc, "One.run Three.run");
+            string calls = string.Join(",", File.ReadAllLines(Path.Combine(b, "calls.txt")));
+            Check("停止後才刪除，刪完才依相反順序恢復", code == 0 && calls == "stop One file,stop Three file,start Three empty,start One empty");
+            Check("內容清空，資料夾本身保留", Directory.Exists(dl) && left() == 0);
+            Check("只恢復原本在執行的服務", has("One.run") && has("Three.run") && !has("Two.run"));
+
+            code = run(net, sc, "One.run Two.run Two.stuck");
+            string why = Throws(delegate { UpdateCache.Explain(code, services); });
+            Check("有服務停不下來時完全不刪除", File.Exists(Path.Combine(dl, "a.cab")) && left() == 2);
+            Check("說明是哪個服務停不下來", why != null && why.StartsWith("「乙」停不下來") && !why.Contains("甲"));
+            Check("沒有刪除時，已停止的服務也會恢復", has("One.run") && has("Two.run"));
+
+            code = run(net, sc, "One.run One.dead");
+            Check("服務沒有恢復時會說明", left() == 0 && (UpdateCache.Explain(code, services) ?? "").StartsWith("「甲」沒有恢復執行"));
+
+            // 真正的 sc.exe 查不到這些名稱，狀態不明就不能刪。
+            code = run(Launcher.System32("net.exe"), Launcher.System32("sc.exe"), "x");
+            Check("讀不到服務狀態時不刪除", left() == 2 && Throws(delegate { UpdateCache.Explain(code, services); }) != null);
+
+            run(net, sc, "One.run");
+            Directory.CreateDirectory(Path.Combine(dl, "sub"));
+            string link = Path.Combine(dl, @"sub\link");
+            using (var p = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + Path.GetDirectoryName(outside) + "\"") { UseShellExecute = false, RedirectStandardOutput = true })) p.WaitForExit();
+            bool linked = File.Exists(Path.Combine(link, "keep.txt"));
+            run(net, sc, "One.run");
+            Check("連結外面的檔案沒有被刪", linked && left() == 0 && File.Exists(outside));
+
+            Check("不明的結束代碼視為失敗", Throws(delegate { UpdateCache.Explain(-1073741510, services); }) != null && Throws(delegate { UpdateCache.Explain(1 << 5, services); }) != null);
+            Check("四個更新服務都會停止", UpdateCache.Services.Select(delegate(UpdateService s) { return s.Id; }).SequenceEqual(new[] { "UsoSvc", "wuauserv", "bits", "DoSvc" }));
+            Check("真正的位置是 Windows 的 Download", Cleaner.IsUpdateRoot(UpdateCache.Folder) && SafeFs.IsUnder(UpdateCache.Folder, Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
         }
 
         private static RegistryTweak Reg()
@@ -534,6 +648,10 @@ namespace PCBooster
             string shader = Put(Path.Combine(env.LocalAppData, @"NVIDIA\DXCache\a.bin"), 800000, 1);
             Put(Path.Combine(env.RoamingAppData, @"discord\Cache\a"), 700000, 1);
             Put(Path.Combine(env.LocalAppData, @"pip\cache\a"), 600000, 1);
+            env.UpdateDownload = Path.Combine(_root, @"ui\SoftwareDistribution\Download");
+            string update = Put(Path.Combine(env.UpdateDownload, "a.cab"), 4000000, 1);
+            env.UpdateRestartPending = delegate { return false; };
+            env.EmptyUpdateDownload = delegate { File.Delete(update); return null; };
 
             var ui = new FakeDialogs();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -557,7 +675,7 @@ namespace PCBooster
             Pump(delegate { return !vm.IsBusy; }, 10000);
             Check("工作結束後不再顯示停止", !vm.CanStop);
             Shoot(w, "1-clean");
-            Check("清理頁依分類顯示", vm.CleanGroups.Select(delegate(CleanGroupVm g) { return g.Name; }).SequenceEqual(new[] { "系統暫存與錯誤報告", "瀏覽器", "通訊軟體", "顯示卡快取", "開發工具", "資源回收筒" }));
+            Check("清理頁依分類顯示", vm.CleanGroups.Select(delegate(CleanGroupVm g) { return g.Name; }).SequenceEqual(new[] { "系統暫存與錯誤報告", "Windows 更新", "瀏覽器", "通訊軟體", "顯示卡快取", "開發工具", "資源回收筒" }));
 
             var temp = vm.CleanGroups[0].Items[0];
             vm.Age = vm.AgeChoices[0];
@@ -584,10 +702,17 @@ namespace PCBooster
             ui.Answer = true;
             vm.Clean.Execute(null);
             Pump(delegate { return !vm.IsBusy && vm.Status.StartsWith("已釋放"); }, 10000);
-            Check("確認後只清理勾選的項目", !File.Exists(tempFile) && !File.Exists(cache) && File.Exists(shader));
+            Check("確認後只清理勾選的項目", !File.Exists(tempFile) && !File.Exists(cache) && File.Exists(shader) && File.Exists(update));
+            Check("沒有勾選更新暫存時不提到授權", !ui.Messages.Last().Contains("系統管理員"));
             Check("執行中的瀏覽器沒有被清理", File.Exists(Path.Combine(env.LocalAppData, @"Microsoft\Edge\User Data\Default\Cache\f")));
             Check("清理結果顯示在狀態列與清理頁", vm.Status.StartsWith("已釋放 ") && vm.CleanTotal == vm.Status);
             Check("有寫入清理紀錄", Directory.GetFiles(AppPaths.Logs, "clean-*.log").Length == 1);
+
+            Pump(delegate { return !vm.IsBusy; }, 10000);
+            vm.CleanGroups[1].Items[0].Selected = true;
+            vm.Clean.Execute(null);
+            Pump(delegate { return !vm.IsBusy && !File.Exists(update); }, 10000);
+            Check("清理更新暫存前，說明會要求授權並暫停服務", ui.Messages.Last().Contains("系統管理員授權") && ui.Messages.Last().Contains("暫停") && !File.Exists(update));
 
             vm.SelectedPage = 2; Shoot(w, "2-tweaks");
             vm.SelectedPage = 3; Shoot(w, "3-startup");

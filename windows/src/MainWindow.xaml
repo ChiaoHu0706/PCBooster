@@ -501,7 +501,7 @@
         <DockPanel Margin="32,26,32,20">
           <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <TextBlock Style="{StaticResource H1}" Text="垃圾清理"/>
-            <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="依類別勾選要清理的內容。清理可以釋放磁碟空間；Windows 更新殘留等系統檔案請到「系統維護」處理。"/>
+            <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="依類別勾選要清理的內容。清理可以釋放磁碟空間；舊版 Windows 等系統檔案請到「系統維護」處理。"/>
           </StackPanel>
           <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0,14,0,0">
             <DockPanel>

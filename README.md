@@ -69,6 +69,7 @@ python3 pcbooster.py --install-shortcut
 | 類別 | 內容 | 預設 |
 |---|---|---|
 | 系統暫存與錯誤報告 | 暫存檔、當機報告（Ubuntu 另有縮圖快取） | 勾選 |
+| Windows 更新（僅 Windows） | 已下載的更新安裝檔，需要系統管理員授權 | 不勾選 |
 | 瀏覽器 | Chrome、Edge、Brave、Firefox 的快取（Ubuntu 另有 Chromium） | 勾選 |
 | 通訊軟體 | Discord、Slack 的快取 | 勾選 |
 | 顯示卡快取 | 著色器快取 | 不勾選 |
@@ -76,6 +77,15 @@ python3 pcbooster.py --install-shortcut
 | 資源回收筒 | 回收筒內容 | 不勾選 |
 
 瀏覽器只清快取，不會動到書籤、密碼、登入狀態和瀏覽紀錄。瀏覽器或通訊軟體執行中時，該項目會停用，完全結束後再重新掃描即可。有些程式關閉視窗後仍在背景執行（例如 Edge、Discord），請從系統匣結束，或到「執行中程式」結束它。
+
+**Windows 更新下載暫存**清的是 `C:\Windows\SoftwareDistribution\Download`，步驟如下：
+
+1. 要求一次系統管理員授權。
+2. 停止更新相關服務：更新排程（UsoSvc）、Windows Update（wuauserv）、背景傳輸（BITS）、傳遞最佳化（DoSvc）。
+3. 確認四個服務都停了，才清空資料夾。只要有一個停不下來，就完全不刪除，並顯示是哪一個。
+4. 恢復原本在執行的服務。清理不會改變自動更新的設定，要關閉請到「效能調整」。
+
+更新紀錄（`DataStore`）不會刪除。還沒安裝的更新之後要重新下載。正在安裝更新，或有更新在等待重新開機時，這一項會停用。
 
 Ubuntu 版只清空主資料夾的回收筒。隨身碟和其他磁碟有各自的回收筒，請在「檔案」裡清空。
 
@@ -134,9 +144,10 @@ Ubuntu 版只清空主資料夾的回收筒。隨身碟和其他磁碟有各自�
 
 | 項目 | 狀況 |
 |---|---|
-| Windows 版 | 在 Windows 11 上，112 項自動測試全部通過。「各程式 CPU 加總與總使用率相符」這項偶爾會失敗（取樣期間很快結束的程式不在清單裡），重跑即可 |
+| Windows 版 | 在 Windows 11 上，136 項自動測試全部通過。「各程式 CPU 加總與總使用率相符」這項偶爾會失敗（取樣期間很快結束的程式不在清單裡），重跑即可 |
 | `PCBooster.exe` | 在開發用的電腦上啟動過，按關閉鈕後留在工作列。工作列圖示、卡片和右鍵選單沒有實際點按過 |
-| 關閉 Windows 自動更新 | 這次只跑過判斷邏輯的測試。貢獻者表示實際套用與還原過一次 |
+| 關閉 Windows 自動更新 | 只跑過判斷邏輯的測試。貢獻者表示實際套用與還原過一次 |
+| Windows 更新下載暫存 | 停止、確認、刪除、恢復的流程，用假的服務和資料夾測過；真正的資料夾只掃描過。還沒有取得授權實際清理過 |
 | Windows 版的其他變更 | 套用效能設定、變更開機啟動項目、清空回收筒、把檔案移到回收筒、結束程式、移除軟體、開啟系統維護工具，都還沒有實際操作過 |
 | Windows 10 | 外觀沒有看過 |
 | Ubuntu 版 | 介面只做過程式碼檢查，還沒有執行過，自動測試也沒有跑 |
@@ -184,9 +195,10 @@ docs/changes/            每個版本的 HTML 變更介紹
 dist/PCBooster.exe       編譯好的 Windows 版
 windows/src/             Windows 版原始碼（C#、WPF）
 windows/src/Tray.cs      工作列圖示與使用量卡片
+windows/src/UpdateCache.cs  Windows 更新下載暫存的清理
 windows/tests/           Windows 版測試
 ubuntu/pcbooster.py      Ubuntu 版（單一檔案）
 ubuntu/tests/            Ubuntu 版測試
 ```
 
-更新版號時，`VERSION` 和 `ubuntu/pcbooster.py` 裡的 `VERSION` 要一起改，Ubuntu 測試會檢查兩者是否一致。`windows/src/app.manifest` 裡的版號也要一起改（四段，例如 `1.2.0.0`），改完要重新編譯 `PCBooster.exe`。
+更新版號時，`VERSION` 和 `ubuntu/pcbooster.py` 裡的 `VERSION` 要一起改，Ubuntu 測試會檢查兩者是否一致。`windows/src/app.manifest` 裡的版號也要一起改（四段，例如 `1.3.0.0`），改完要重新編譯 `PCBooster.exe`。
