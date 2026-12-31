@@ -173,7 +173,14 @@ namespace PCBooster
         /// <summary>以系統管理員身分執行 Windows 內建的 reg.exe，修改單一登錄值。只有需要時才會跳出 UAC。</summary>
         public static void ElevatedReg(string arguments)
         {
-            var psi = new ProcessStartInfo(System32("reg.exe"), arguments)
+            int code = RunElevated(System32("reg.exe"), arguments);
+            if (code != 0) throw new UserException("Windows 拒絕了這項設定變更（代碼 " + code + "）。");
+        }
+
+        /// <summary>以系統管理員身分執行 Windows 內建工具，等它結束並傳回結束代碼。</summary>
+        public static int RunElevated(string exe, string arguments)
+        {
+            var psi = new ProcessStartInfo(exe, arguments)
             {
                 UseShellExecute = true,
                 Verb = "runas",
@@ -184,7 +191,7 @@ namespace PCBooster
                 using (var p = Process.Start(psi))
                 {
                     p.WaitForExit();
-                    if (p.ExitCode != 0) throw new UserException("Windows 拒絕了這項設定變更（代碼 " + p.ExitCode + "）。");
+                    return p.ExitCode;
                 }
             }
             catch (Win32Exception ex)

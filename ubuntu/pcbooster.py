@@ -24,7 +24,7 @@ import threading
 import time
 from collections import namedtuple
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # 測試時會換成假的資料夾
 PROC = "/proc"

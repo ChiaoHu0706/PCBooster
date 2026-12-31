@@ -604,6 +604,8 @@ namespace PCBooster
             long bytes = chosen.Sum(delegate(CleanItemVm i) { return i.Plan.Bytes; });
             string list = string.Join("\n", chosen.Select(delegate(CleanItemVm i) { return "• " + i.Name + "（" + Format.Bytes(i.Plan.Bytes) + "）"; }).ToArray());
             string warn = chosen.Any(delegate(CleanItemVm i) { return i.Target.IsRecycleBin; }) ? "\n\n包含資源回收筒，裡面的檔案清空後無法救回。" : "";
+            if (chosen.Any(delegate(CleanItemVm i) { return i.Target.IsUpdateCache; }))
+                warn += "\n\n清理 Windows 更新下載暫存時，會要求系統管理員授權，並暫停 Windows 更新相關服務，清完再恢復。";
             if (!_ui.Confirm("要永久刪除以下項目嗎？共約 " + Format.Bytes(bytes) + "，刪除後無法復原。\n\n" + list + warn, "刪除")) return;
             int days = Age.Value;
             Work(WorkKind.Stoppable, "正在清理", delegate(CancellationToken ct)

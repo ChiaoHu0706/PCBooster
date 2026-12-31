@@ -21,6 +21,11 @@ namespace PCBooster
         public Func<string, bool> IsRunning;
         public Func<RecycleInfo> QueryRecycleBin;
         public Action EmptyRecycleBin;
+        /// <summary>Windows 更新的下載暫存資料夾。null 表示不提供這一項。</summary>
+        public string UpdateDownload;
+        public Func<bool> UpdateRestartPending;
+        /// <summary>以系統管理員身分清空 UpdateDownload，傳回需要告訴使用者的事；沒有清理時丟出 UserException。</summary>
+        public Func<string> EmptyUpdateDownload;
 
         public static CleanEnvironment Current()
         {
@@ -37,6 +42,9 @@ namespace PCBooster
             };
             e.QueryRecycleBin = RecycleInfo.Query;
             e.EmptyRecycleBin = RecycleInfo.Empty;
+            e.UpdateDownload = UpdateCache.Folder;
+            e.UpdateRestartPending = UpdateCache.RestartPending;
+            e.EmptyUpdateDownload = UpdateCache.Empty;
             return e;
         }
     }
@@ -104,6 +112,8 @@ namespace PCBooster
         /// <summary>true：只處理超過指定天數沒有更動的項目，而且以最上層的檔案／資料夾為單位判斷。</summary>
         public bool UseAge;
         public bool IsRecycleBin;
+        /// <summary>Windows 更新的下載暫存。位於 Windows 資料夾，由 UpdateCache 取得授權後清理。</summary>
+        public bool IsUpdateCache;
         public string[] BlockedBy = new string[0];
         public string BlockedLabel;
         public Func<CleanEnvironment, IEnumerable<string>> Roots;
@@ -207,6 +217,13 @@ namespace PCBooster
                         };
                     }
                 },
+                new CleanTarget
+                {
+                    Id = "winupdate", Category = "Windows 更新", Name = "Windows 更新下載暫存", IsUpdateCache = true,
+                    Description = "已下載的更新安裝檔。清理時會先停止 Windows 更新相關服務，清完再恢復，需要系統管理員授權。還沒安裝的更新之後要重新下載。",
+                    BlockedBy = new[] { "TiWorker" }, BlockedLabel = "Windows 更新安裝程式",
+                    Roots = delegate(CleanEnvironment e) { return e.UpdateDownload == null ? new string[0] : new[] { e.UpdateDownload }; }
+                },
                 Browser("chrome", "Chrome", "chrome", delegate(CleanEnvironment e) { return Chromium(Path.Combine(e.LocalAppData, @"Google\Chrome\User Data")); }),
                 Browser("edge", "Edge", "msedge", delegate(CleanEnvironment e) { return Chromium(Path.Combine(e.LocalAppData, @"Microsoft\Edge\User Data")); }),
                 Browser("brave", "Brave", "brave", delegate(CleanEnvironment e) { return Chromium(Path.Combine(e.LocalAppData, @"BraveSoftware\Brave-Browser\User Data")); }),
@@ -278,9 +295,15 @@ namespace PCBooster
             return looksTemp && !SafeFs.IsUnder(full, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         }
 
+        /// <summary>Windows 資料夾底下唯一允許清理的位置。</summary>
+        public static bool IsUpdateRoot(string root)
+        {
+            return Path.GetFullPath(root).EndsWith(@"\SoftwareDistribution\Download", StringComparison.OrdinalIgnoreCase);
+        }
+
         private List<DirectoryInfo> ExistingRoots(CleanTarget t)
         {
-            return t.Roots(_env).Where(IsSafeRoot).Select(delegate(string p) { return new DirectoryInfo(p); })
+            return t.Roots(_env).Where(t.IsUpdateCache ? (Func<string, bool>)IsUpdateRoot : IsSafeRoot).Select(delegate(string p) { return new DirectoryInfo(p); })
                 .Where(delegate(DirectoryInfo d) { return d.Exists && !SafeFs.IsReparse(d); }).ToList();
         }
 
@@ -300,6 +323,7 @@ namespace PCBooster
                 return plan;
             }
             if (t.BlockedBy.Any(_env.IsRunning)) plan.BlockedReason = t.BlockedLabel + " 執行中（可能在背景），完全結束後才能清理";
+            else if (t.IsUpdateCache && _env.UpdateRestartPending()) plan.BlockedReason = "有更新正在等待重新開機，重新開機後才能清理";
 
             DateTime cutoff = DateTime.UtcNow.AddDays(-minAgeDays);
             foreach (var root in ExistingRoots(t))
@@ -355,6 +379,27 @@ namespace PCBooster
             foreach (var f in tree.Files) plan.Bytes += f.Length;
         }
 
+        /// <summary>檔案由提權的系統工具刪除，所以刪完再逐一確認檔案還在不在，回報實際結果。</summary>
+        private void CleanUpdateCache(CleanPlan plan, CleanResult result, TextWriter log)
+        {
+            if (plan.Items == 0) return;
+            try { result.Message = _env.EmptyUpdateDownload(); }
+            catch (UserException ex) { log.WriteLine("沒有清理\t" + ex.Message); throw; }
+            foreach (var f in plan.Files)
+            {
+                if (File.Exists(f.FullName))
+                {
+                    result.Skipped++;
+                    log.WriteLine("略過（使用中）\t" + f.FullName);
+                    continue;
+                }
+                result.Deleted++;
+                result.FreedBytes += f.Length;
+                log.WriteLine("已刪除\t" + f.FullName);
+            }
+            if (result.Message != null) log.WriteLine(result.Message);
+        }
+
         /// <summary>執行清理。一律重新掃描再刪，不使用畫面上可能過期的結果。</summary>
         public CleanResult Clean(CleanTarget t, int minAgeDays, TextWriter log, CancellationToken ct)
         {
@@ -373,6 +418,7 @@ namespace PCBooster
                 log.WriteLine("已清空資源回收筒");
                 return result;
             }
+            if (t.IsUpdateCache) { CleanUpdateCache(plan, result, log); return result; }
 
             foreach (var f in plan.Files)
             {
